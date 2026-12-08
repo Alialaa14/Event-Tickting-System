@@ -1,0 +1,45 @@
+services:
+  api:
+    build:
+      context: .
+      target: production
+    ports:
+      - "3000:3000"
+    env_file: ./.env.prod
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - myapp-network
+    restart: always
+
+  db:
+    image: postgres:16-alpine
+    env_file: ./.env.prod
+    volumes:
+      - prod_pgdata:/var/lib/postgresql/data
+    networks:
+      - myapp-network
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+    networks:
+      - myapp-network
+    restart: always
+
+volumes:
+  prod_pgdata:
+
+networks:
+  myapp-network:
+    name: myapp-prod-network
+    driver: bridge
