@@ -1,0 +1,343 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  CLIENT
+  EVENT_OWNER
+  SUPER_ADMIN
+}
+
+enum OAuthProvider {
+  GOOGLE
+}
+
+enum EventStatus {
+  DRAFT
+  SCHEDULED
+  ON_SALE
+  CANCELLED
+  COMPLETED
+}
+
+enum SeatStatus {
+  AVAILABLE
+  HELD
+  SOLD
+}
+
+enum BookingStatus {
+  RESERVED
+  PAID
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum TicketStatus {
+  ISSUED
+  USED
+  CANCELLED
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  passwordHash  String?
+  role          UserRole       @default(CLIENT)
+  name          String?
+  refreshTokens RefreshToken[]
+  oauthAccounts OAuthAccount[]
+  bookings      Booking[]
+  ownedEvents   Event[]        @relation("EventOwner")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model OAuthAccount {
+  id                String        @id @default(cuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          OAuthProvider
+  providerAccountId String
+  createdAt         DateTime      @default(now())
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+model Event {
+  id                     String        @id @default(cuid())
+  ownerId                String
+  owner                  User          @relation("EventOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  title                  String
+  description            String?
+  venue                  String
+  category               String?
+  startsAt               DateTime
+  saleStartsAt           DateTime?
+  cancellationDeadlineAt DateTime?
+  status                 EventStatus   @default(DRAFT)
+  sections               SeatSection[]
+  priceTiers             PriceTier[]
+  seats                  Seat[]
+  bookings               Booking[]
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  @@index([ownerId])
+  @@index([status, startsAt])
+  @@index([venue])
+  @@index([category])
+  @@map("events")
+}
+
+model SeatSection {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name      String
+  seats     Seat[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([eventId, name])
+  @@map("seat_sections")
+}
+
+model PriceTier {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name      String
+  amount    Int
+  currency  String   @default("USD")
+  seats     Seat[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([eventId, name])
+  @@map("price_tiers")
+}
+
+model Seat {
+  id              String        @id @default(cuid())
+  eventId         String
+  event           Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sectionId       String
+  section         SeatSection   @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  priceTierId     String
+  priceTier       PriceTier     @relation(fields: [priceTierId], references: [id], onDelete: Restrict)
+  rowLabel        String
+  seatNumber      String
+  status          SeatStatus    @default(AVAILABLE)
+  heldUntil       DateTime?
+  activeBookingId String?       @unique
+  activeBooking   Booking?      @relation("SeatActiveBooking", fields: [activeBookingId], references: [id], onDelete: SetNull)
+  bookingSeats    BookingSeat[]
+  tickets         Ticket[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([eventId, rowLabel, seatNumber])
+  @@index([eventId, status])
+  @@map("seats")
+}
+
+model Booking {
+  id                 String         @id @default(cuid())
+  userId             String
+  user               User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  eventId            String
+  event              Event          @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  status             BookingStatus  @default(RESERVED)
+  holdExpiresAt      DateTime?
+  cancelledAt        DateTime?
+  cancellationReason String?
+  confirmedAt        DateTime?
+  idempotencyKey     String?
+  heldSeats          Seat[]         @relation("SeatActiveBooking")
+  bookingSeats       BookingSeat[]
+  payments           Payment[]
+  tickets            Ticket[]
+  outboxEvents       OutboxEvent[]
+  notifications      Notification[]
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([eventId, status])
+  @@index([status, holdExpiresAt])
+  @@map("bookings")
+}
+
+model BookingSeat {
+  id         String   @id @default(cuid())
+  bookingId  String
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seatId     String
+  seat       Seat     @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  unitAmount Int
+  currency   String
+  createdAt  DateTime @default(now())
+
+  @@unique([bookingId, seatId])
+  @@index([seatId])
+  @@map("booking_seats")
+}
+
+model Payment {
+  id                String                   @id @default(cuid())
+  bookingId         String
+  booking           Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  provider          String
+  providerPaymentId String?
+  status            PaymentStatus            @default(PENDING)
+  amount            Int
+  currency          String
+  refundedAmount    Int                      @default(0)
+  refundedAt        DateTime?
+  failureReason     String?
+  webhookDeliveries PaymentWebhookDelivery[]
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+
+  @@index([bookingId, status])
+  @@map("payments")
+}
+
+model PaymentWebhookDelivery {
+  id              String   @id @default(cuid())
+  paymentId       String?
+  payment         Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  provider        String
+  providerEventId String
+  payload         Json
+  receivedAt      DateTime @default(now())
+
+  @@unique([provider, providerEventId])
+  @@map("payment_webhook_deliveries")
+}
+
+model Ticket {
+  id        String       @id @default(cuid())
+  bookingId String
+  booking   Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seatId    String
+  seat      Seat         @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  code      String       @unique
+  status    TicketStatus @default(ISSUED)
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@unique([bookingId, seatId])
+  @@index([status])
+  @@map("tickets")
+}
+
+model IdempotencyRecord {
+  id          String   @id @default(cuid())
+  userId      String?
+  scope       String
+  key         String
+  method      String
+  path        String
+  requestHash String
+  statusCode  Int
+  response    Json
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+
+  @@unique([scope, key, userId])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model OutboxEvent {
+  id            String       @id @default(cuid())
+  aggregateType String
+  aggregateId   String
+  type          String
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now())
+  publishedAt   DateTime?
+  lastError     String?
+  bookingId     String?
+  booking       Booking?     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status, availableAt])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
+}
+
+model Notification {
+  id        String             @id @default(cuid())
+  bookingId String
+  booking   Booking            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  eventType String
+  recipient String
+  subject   String
+  body      Json
+  status    NotificationStatus @default(PENDING)
+  attempts  Int                @default(0)
+  sentAt    DateTime?
+  failedAt  DateTime?
+  lastError String?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@unique([bookingId, eventType, recipient])
+  @@index([status, createdAt])
+  @@map("notifications")
+}
