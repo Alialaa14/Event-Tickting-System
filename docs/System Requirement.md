@@ -45,8 +45,9 @@ A high-concurrency backend for browsing events, reserving seats, paying, and rec
 | Actor | Description |
 |---|---|
 | **Guest** | Unauthenticated visitor. Can browse events and seat availability. |
-| **Customer** | Registered user. Can reserve, pay, view and cancel own bookings. |
-| **Admin** | Manages events, pricing, and views reports. |
+| **Client** | Registered customer. Can browse, reserve, pay, view and cancel own bookings. |
+| **Event Owner** | Creates and manages their own events, seat sections, pricing, and reports. |
+| **Super Admin** | Has platform-wide management and administrative permissions. |
 | **Payment Provider** | External system that sends payment results via webhook. |
 | **System (Scheduler)** | Internal workers handling hold expiry, emails, and reports. |
 
@@ -64,18 +65,18 @@ A high-concurrency backend for browsing events, reserving seats, paying, and rec
 | FR-AUTH-002 | A user can log in and receive an access token and a refresh token. | M |
 | FR-AUTH-003 | A user can refresh an expired access token using a valid refresh token. | M |
 | FR-AUTH-004 | A user can log out, which invalidates the refresh token. | S |
-| FR-AUTH-005 | The system enforces role-based access (`CUSTOMER`, `ADMIN`). | M |
+| FR-AUTH-005 | The system enforces role-based access (`CLIENT`, `EVENT_OWNER`, `SUPER_ADMIN`). | M |
 | FR-AUTH-006 | Passwords are stored hashed (argon2 or bcrypt), never in plain text. | M |
 
 ### 3.2 Events (`EVT`)
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-EVT-001 | Admin can create, update, and cancel an event (title, venue, date/time, description). | M |
-| FR-EVT-002 | Admin can define seat sections and price tiers per event (e.g. Standard, VIP). | M |
+| FR-EVT-001 | Event owners can create, update, and cancel their own events (title, venue, date/time, description). Super admins can manage all events. | M |
+| FR-EVT-002 | Event owners can define seat sections and price tiers for their own events (e.g. Standard, VIP). | M |
 | FR-EVT-003 | Anyone can list events with pagination, filtering (date, venue, category), and search. | M |
 | FR-EVT-004 | Anyone can view event details. | M |
-| FR-EVT-005 | Admin can schedule a sale start time for an event. | S |
+| FR-EVT-005 | Event owners can schedule a sale start time for their own events. | S |
 
 ### 3.3 Seat Inventory (`INV`)
 
@@ -120,9 +121,9 @@ A high-concurrency backend for browsing events, reserving seats, paying, and rec
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FR-RPT-001 | Admin can view tickets sold and revenue per event. | M |
-| FR-RPT-002 | Admin can view daily revenue for a date range. | S |
-| FR-RPT-003 | Admin can export a sales report as CSV. | C |
+| FR-RPT-001 | Event owners can view tickets sold and revenue for their own events; super admins can view all events. | M |
+| FR-RPT-002 | Event owners and super admins can view daily revenue for a date range. | S |
+| FR-RPT-003 | Event owners and super admins can export a sales report as CSV. | C |
 
 ---
 
@@ -171,7 +172,7 @@ A high-concurrency backend for browsing events, reserving seats, paying, and rec
 | NFR-SEC-003 | All input is validated; the API rejects malformed requests with clear errors. |
 | NFR-SEC-004 | Secrets are loaded from environment variables, never committed. |
 | NFR-SEC-005 | Payment webhooks are verified by signature. |
-| NFR-SEC-006 | Users can only access their own bookings; admin routes require the `ADMIN` role. |
+| NFR-SEC-006 | Clients can only access their own bookings; event-owner routes require `EVENT_OWNER`; platform routes require `SUPER_ADMIN`. |
 
 ### 4.6 Observability (`OBS`)
 

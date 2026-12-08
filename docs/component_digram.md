@@ -48,7 +48,7 @@ flowchart TB
 | Component | Responsibility | Requirements served |
 |---|---|---|
 | **Load balancer** | TLS termination, routing, coarse rate limiting, distributes traffic across API instances | NFR-SEC-001, NFR-SEC-002, NFR-SCL-001 |
-| **Auth** | Registration, login, token refresh, logout, role checks (`CUSTOMER`, `ADMIN`) | FR-AUTH-001 to 006, NFR-SEC-006 |
+| **Auth** | Registration, login, token refresh, logout, role checks (`CLIENT`, `EVENT_OWNER`, `SUPER_ADMIN`) | FR-AUTH-001 to 006, NFR-SEC-006 |
 | **Events** | Event and price-tier CRUD, listing, search, pagination, cache-aside for listings | FR-EVT-001 to 005, NFR-PERF-001, NFR-SCL-003 |
 | **Inventory** | Seat map, seat status, atomic seat holds with TTL, hold release | FR-INV-001 to 003, FR-BKG-002, NFR-CON-001, NFR-CON-002 |
 | **Booking** | Reservation flow, booking state machine, saga coordination, cancellation | FR-BKG-001 to 006, NFR-CON-001, BR-001 to BR-007 |

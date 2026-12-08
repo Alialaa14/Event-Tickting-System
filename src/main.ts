@@ -1,9 +1,11 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module.js';
+import { AppModule } from './app.module.ts';
+import {PrismaService} from './utils/prisma/prisma.service.ts';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  console.log("Server is running on port:", process.env.PORT ?? 3000);
-  await app.listen(process.env.PORT ?? 3000);
+  await app.listen(process.env.PORT ??5000);
+  const prismaService = app.get(PrismaService);
+  await prismaService.connectDB();
 }
 await bootstrap();
