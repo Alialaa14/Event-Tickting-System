@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { UserRole } from '../../../generated/prisma/enums.ts';
 import { compare, hash } from 'bcryptjs';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,8 +56,28 @@ describe('PasswordStrategy', () => {
     const createArgs = prismaService.prisma.user.create.mock.calls[0][0];
     expect(createArgs.data.email).toBe(user.email);
     expect(createArgs.data.name).toBe('Client');
-    expect(createArgs.data.role).toBeUndefined();
+    expect(createArgs.data.role).toBe(UserRole.CLIENT);
     expect(await compare('strong-password', createArgs.data.passwordHash)).toBe(true);
+  });
+
+  it('registers organizer accounts with the event-owner role', async () => {
+    prismaService.prisma.user.create.mockResolvedValue({
+      id: user.id,
+      email: user.email,
+      role: UserRole.EVENT_OWNER,
+      createdAt: new Date(),
+    });
+
+    await strategy.register(
+      { email: user.email, password: 'strong-password' },
+      UserRole.EVENT_OWNER,
+    );
+
+    expect(prismaService.prisma.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ role: UserRole.EVENT_OWNER }),
+      }),
+    );
   });
 
   it('validates credentials, issues tokens, and stores only a refresh-token hash', async () => {

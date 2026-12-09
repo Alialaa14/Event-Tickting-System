@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { UnauthorizedException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { Profile } from 'passport-google-oauth20';
+import { UserRole } from '../../../generated/prisma/enums.ts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../../utils/prisma/prisma.service.ts';
 import { TokenService } from '../../utils/Tokens/Token.service.ts';
@@ -17,6 +18,9 @@ const prismaService = {
   prisma: {
     oAuthAccount: {
       upsert: vi.fn(),
+    },
+    user: {
+      update: vi.fn(),
     },
     refreshToken: {
       create: vi.fn(),
@@ -85,7 +89,11 @@ describe('GoogleStrategy', () => {
           user: {
             connectOrCreate: {
               where: { email: 'client@example.com' },
-              create: { email: 'client@example.com', name: 'Client' },
+              create: {
+                email: 'client@example.com',
+                name: 'Client',
+                role: UserRole.CLIENT,
+              },
             },
           },
         }),
@@ -105,5 +113,39 @@ describe('GoogleStrategy', () => {
       strategy.validate('google-access-token', 'google-refresh-token', googleProfile(false)),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(prismaService.prisma.oAuthAccount.upsert).not.toHaveBeenCalled();
+  });
+
+  it('assigns the event-owner role during organizer Google signup', async () => {
+    prismaService.prisma.oAuthAccount.upsert.mockResolvedValue({
+      user: { ...user, role: UserRole.CLIENT },
+    });
+    tokenService.generateTokenPair.mockReturnValue({
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token-value',
+    });
+    tokenService.verifyRefreshToken.mockReturnValue({ exp: 1_800_000_000 });
+
+    await expect(
+      strategy.authenticateProfile(googleProfile(true), UserRole.EVENT_OWNER),
+    ).resolves.toMatchObject({
+      user: { id: user.id, role: UserRole.EVENT_OWNER },
+    });
+
+    expect(prismaService.prisma.oAuthAccount.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          user: {
+            connectOrCreate: {
+              where: { email: 'client@example.com' },
+              create: expect.objectContaining({ role: UserRole.EVENT_OWNER }),
+            },
+          },
+        }),
+      }),
+    );
+    expect(prismaService.prisma.user.update).toHaveBeenCalledWith({
+      where: { id: user.id },
+      data: { role: UserRole.EVENT_OWNER },
+    });
   });
 });

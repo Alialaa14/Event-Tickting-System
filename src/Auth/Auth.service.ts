@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { UserRole } from '../../generated/prisma/enums.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import type {
   PasswordCredentials,
@@ -16,6 +17,10 @@ export class AuthService {
 
   register(credentials: RegistrationCredentials) {
     return this.passwordStrategy.register(credentials);
+  }
+
+  registerOrganizer(credentials: RegistrationCredentials) {
+    return this.passwordStrategy.register(credentials, UserRole.EVENT_OWNER);
   }
 
   loginWithPassword(credentials: PasswordCredentials) {

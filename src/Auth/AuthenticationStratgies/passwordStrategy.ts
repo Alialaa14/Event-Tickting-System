@@ -1,5 +1,6 @@
 
 import { createHash } from 'node:crypto';
+import { UserRole, type UserRole as UserRoleType } from '../../../generated/prisma/enums.ts';
 import { PrismaService } from '../../utils/prisma/prisma.service.ts';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { compare, hash } from 'bcryptjs';
@@ -21,7 +22,10 @@ export class PasswordStrategy
     private readonly tokenService: TokenService,
   ) {}
 
-  async register(credentials: RegistrationCredentials) {
+  async register(
+    credentials: RegistrationCredentials,
+    role: UserRoleType = UserRole.CLIENT,
+  ) {
     const email = credentials.email.trim().toLowerCase();
 
     try {
@@ -30,6 +34,7 @@ export class PasswordStrategy
           email,
           passwordHash: await hash(credentials.password, 12),
           name: credentials.name?.trim() || null,
+          role,
         },
         select: {
           id: true,

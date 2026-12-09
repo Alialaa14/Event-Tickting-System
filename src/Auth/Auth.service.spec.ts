@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '../../generated/prisma/enums.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import { PasswordStrategy } from './AuthenticationStratgies/passwordStrategy.ts';
 import { AuthService } from './Auth.service.ts';
@@ -42,6 +43,20 @@ describe('AuthService', () => {
 
     expect(passwordStrategy.register).toHaveBeenCalledWith(registration);
     expect(passwordStrategy.validate).toHaveBeenCalledWith(login);
+  });
+
+  it('registers organizers with the event-owner role', async () => {
+    const registration = {
+      email: 'organizer@example.com',
+      password: 'strong-password',
+    };
+
+    await authService.registerOrganizer(registration);
+
+    expect(passwordStrategy.register).toHaveBeenCalledWith(
+      registration,
+      UserRole.EVENT_OWNER,
+    );
   });
 
   it('revokes a refresh token for any authentication method', async () => {
