@@ -12,12 +12,10 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
 import { AuthService } from './Auth.service.ts';
+import { PasswordCredentialsDto } from './dto/password-credentials.dto.ts';
+import { RefreshTokenDto } from './dto/refresh-token.dto.ts';
+import { RegisterDto } from './dto/register.dto.ts';
 import type { AuthenticationResult } from './AuthenticationStratgies/StrategyInterface.ts';
-import {
-  readPasswordCredentials,
-  readRefreshToken,
-  readRegistrationCredentials,
-} from './auth-input.ts';
 
 type AuthenticatedRequest = Request & { user: AuthenticationResult };
 
@@ -27,19 +25,19 @@ export class AuthController {
 
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  register(@Body() body: unknown) {
-    return this.authService.register(readRegistrationCredentials(body));
+  register(@Body() body: RegisterDto) {
+    return this.authService.register(body);
   }
 
   @Post('login')
-  login(@Body() body: unknown) {
-    return this.authService.loginWithPassword(readPasswordCredentials(body));
+  login(@Body() body: PasswordCredentialsDto) {
+    return this.authService.loginWithPassword(body);
   }
 
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async logout(@Body() body: unknown): Promise<void> {
-    await this.authService.logout(readRefreshToken(body));
+  async logout(@Body() body: RefreshTokenDto): Promise<void> {
+    await this.authService.logout(body.refreshToken);
   }
 
   @Get('google')

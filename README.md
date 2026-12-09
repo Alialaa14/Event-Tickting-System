@@ -67,6 +67,18 @@ Google OAuth organizer signup requires `GOOGLE_ORGANIZER_CALLBACK_URL` to point
 to `/auth/organizer/google/callback`. Add that URL to the authorized redirect
 URIs for the Google OAuth client.
 
+## Event API
+
+- `POST /events` creates an event as a draft for the authenticated event owner.
+- `GET /events` lists scheduled/on-sale events; supports `page`, `limit`,
+  `search`, `venue`, `category`, `startsAtFrom`, and `startsAtTo`.
+- `GET /events/:id` returns a public event.
+- `GET /events/manage` and `GET /events/manage/:id` let event owners manage
+  their own events; super admins can manage all events.
+- `PATCH /events/:id` updates event details or status.
+- `PATCH /events/:id/cancel` cancels an event.
+- `DELETE /events/:id` deletes an event only when it has no bookings.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

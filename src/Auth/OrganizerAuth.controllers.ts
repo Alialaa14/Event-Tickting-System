@@ -13,7 +13,7 @@ import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
 import { AuthService } from './Auth.service.ts';
 import type { AuthenticationResult } from './AuthenticationStratgies/StrategyInterface.ts';
-import { readRegistrationCredentials } from './auth-input.ts';
+import { RegisterDto } from './dto/register.dto.ts';
 
 type AuthenticatedRequest = Request & { user: AuthenticationResult };
 
@@ -23,10 +23,8 @@ export class OrganizerAuthController {
 
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  register(@Body() body: unknown) {
-    return this.authService.registerOrganizer(
-      readRegistrationCredentials(body),
-    );
+  register(@Body() body: RegisterDto) {
+    return this.authService.registerOrganizer(body);
   }
 
   @Get('google')
