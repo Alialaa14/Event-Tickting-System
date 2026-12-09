@@ -57,6 +57,16 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+## Organizer authentication
+
+Organizer accounts can be created with `POST /auth/organizer/register` or through
+Google OAuth at `/auth/organizer/google`. Both flows assign the `EVENT_OWNER`
+role on the server. Password login remains shared at `POST /auth/login`.
+
+Google OAuth organizer signup requires `GOOGLE_ORGANIZER_CALLBACK_URL` to point
+to `/auth/organizer/google/callback`. Add that URL to the authorized redirect
+URIs for the Google OAuth client.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

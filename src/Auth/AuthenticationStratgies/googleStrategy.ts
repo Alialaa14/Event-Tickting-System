@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy } from 'passport-google-oauth20';
 import type { Profile } from 'passport-google-oauth20';
+import { UserRole, type UserRole as UserRoleType } from '../../../generated/prisma/enums.ts';
 import { TokenService } from '../../utils/Tokens/Token.service.ts';
 import { PrismaService } from '../../utils/prisma/prisma.service.ts';
 import type {
@@ -36,6 +37,13 @@ export class GoogleStrategy
    _refreshToken: string,
    profile: Profile,
  ): Promise<AuthenticationResult> {
+   return this.authenticateProfile(profile);
+ }
+
+ async authenticateProfile(
+   profile: Profile,
+   role: UserRoleType = UserRole.CLIENT,
+ ): Promise<AuthenticationResult> {
    const email = profile.emails?.find((profileEmail) => profileEmail.verified)?.value;
    if (!profile.id || !email || profile._json.email_verified !== true) {
      throw new UnauthorizedException('Google account has no verified email');
@@ -58,6 +66,7 @@ export class GoogleStrategy
            create: {
              email: normalizedEmail,
              name: profile.displayName || null,
+             role,
            },
          },
        },
@@ -66,10 +75,17 @@ export class GoogleStrategy
      include: { user: true },
    });
 
+   if (role === UserRole.EVENT_OWNER && account.user.role !== role) {
+     await this.prismaService.prisma.user.update({
+       where: { id: account.user.id },
+       data: { role },
+     });
+   }
+
    const user: AuthenticatedUser = {
      id: account.user.id,
      email: account.user.email,
-     role: account.user.role,
+     role: role === UserRole.EVENT_OWNER ? role : account.user.role,
      sub: account.user.id,
    };
    const tokens = this.tokenService.generateTokenPair({

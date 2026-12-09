@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -13,52 +12,14 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import type { Request } from 'express';
 import { AuthService } from './Auth.service.ts';
-import type {
-  AuthenticationResult,
-  PasswordCredentials,
-  RegistrationCredentials,
-} from './AuthenticationStratgies/StrategyInterface.ts';
+import type { AuthenticationResult } from './AuthenticationStratgies/StrategyInterface.ts';
+import {
+  readPasswordCredentials,
+  readRefreshToken,
+  readRegistrationCredentials,
+} from './auth-input.ts';
 
 type AuthenticatedRequest = Request & { user: AuthenticationResult };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function readPasswordCredentials(value: unknown): PasswordCredentials {
-  if (
-    !isRecord(value) ||
-    typeof value.email !== 'string' ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email.trim()) ||
-    typeof value.password !== 'string' ||
-    value.password.length === 0
-  ) {
-    throw new BadRequestException('A valid email and non-empty password are required');
-  }
-
-  return { email: value.email, password: value.password };
-}
-
-function readRegistrationCredentials(value: unknown): RegistrationCredentials {
-  const credentials = readPasswordCredentials(value);
-
-  if (isRecord(value) && value.name !== undefined && typeof value.name !== 'string') {
-    throw new BadRequestException('Name must be a string');
-  }
-
-  return {
-    ...credentials,
-    ...(isRecord(value) && typeof value.name === 'string' ? { name: value.name } : {}),
-  };
-}
-
-function readRefreshToken(value: unknown): string {
-  if (!isRecord(value) || typeof value.refreshToken !== 'string' || !value.refreshToken) {
-    throw new BadRequestException('A refresh token is required');
-  }
-
-  return value.refreshToken;
-}
 
 @Controller('auth')
 export class AuthController {
