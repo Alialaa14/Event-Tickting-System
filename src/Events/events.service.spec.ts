@@ -1,9 +1,11 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { EventStatus, UserRole } from '../../generated/prisma/enums.ts';
+import type { Redis } from 'ioredis';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import { EventsService } from './events.service.ts';
 
 const now = new Date('2027-01-01T12:00:00.000Z');
+const redisCache = new Map<string, string>();
 const event = {
   id: 'event-1',
   ownerId: 'owner-1',
@@ -35,7 +37,25 @@ const prismaService = {
   },
 };
 
-const service = new EventsService(prismaService as unknown as PrismaService);
+const redisClient = {
+  get: vi.fn(async (key: string) => redisCache.get(key) ?? null),
+  set: vi.fn(
+    async (key: string, value: string, _mode: 'EX', _ttl: number) => {
+      redisCache.set(key, value);
+      return 'OK';
+    },
+  ),
+  incr: vi.fn(async (key: string) => {
+    const version = Number(redisCache.get(key) ?? '0') + 1;
+    redisCache.set(key, String(version));
+    return version;
+  }),
+};
+
+const service = new EventsService(
+  prismaService as unknown as PrismaService,
+  redisClient as unknown as Redis,
+);
 
 const owner = {
   sub: 'owner-1',
@@ -45,6 +65,7 @@ const owner = {
 describe('EventsService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    redisCache.clear();
   });
 
   it('creates an event owned by the authenticated organizer', async () => {
@@ -67,6 +88,7 @@ describe('EventsService', () => {
         ownerId: owner.sub,
       },
     });
+    expect(redisClient.incr).toHaveBeenCalledOnce();
   });
 
   it('uses the query builder for public search and pagination', async () => {
@@ -112,6 +134,38 @@ describe('EventsService', () => {
     );
   });
 
+  it('serves a cached public event list without querying the database again', async () => {
+    prismaService.prisma.event.findMany.mockResolvedValue([event]);
+    prismaService.prisma.event.count.mockResolvedValue(1);
+    const query = { page: 1, limit: 10 };
+
+    await service.listPublic(query);
+    const result = await service.listPublic(query);
+
+    expect(result.data[0].startsAt).toBeInstanceOf(Date);
+    expect(prismaService.prisma.event.findMany).toHaveBeenCalledOnce();
+    expect(prismaService.prisma.event.count).toHaveBeenCalledOnce();
+  });
+
+  it('invalidates cached public lists after an event update commits', async () => {
+    const updatedEvent = { ...event, title: 'Updated concert' };
+    prismaService.prisma.event.findMany
+      .mockResolvedValueOnce([event])
+      .mockResolvedValueOnce([updatedEvent]);
+    prismaService.prisma.event.count.mockResolvedValue(1);
+    prismaService.prisma.event.findFirst.mockResolvedValue(event);
+    prismaService.prisma.event.update.mockResolvedValue(updatedEvent);
+    const query = { page: 1, limit: 10 };
+
+    await service.listPublic(query);
+    await service.update('event-1', { title: updatedEvent.title }, owner);
+    const result = await service.listPublic(query);
+
+    expect(result.data[0].title).toBe(updatedEvent.title);
+    expect(prismaService.prisma.event.findMany).toHaveBeenCalledTimes(2);
+    expect(redisClient.incr).toHaveBeenCalledOnce();
+  });
+
   it('only lets an organizer update their own event', async () => {
     prismaService.prisma.event.findFirst.mockResolvedValue(null);
 
@@ -135,6 +189,7 @@ describe('EventsService', () => {
       where: { id: event.id },
       data: { status: EventStatus.CANCELLED },
     });
+    expect(redisClient.incr).toHaveBeenCalledOnce();
   });
 
   it('prevents deleting an event that has bookings', async () => {
