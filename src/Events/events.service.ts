@@ -1,17 +1,41 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import type { Redis } from 'ioredis';
 import { EventStatus, UserRole } from '../../generated/prisma/enums.ts';
 import { Prisma } from '../../generated/prisma/browser.ts';
 import type { Event } from '../../generated/prisma/browser.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import { QueryBuilder } from '../utils/queryBuilder/queryBuilder.service.ts';
+import { REDIS_CLIENT } from '../utils/redis/redis.module.ts';
 import type { CreateEventDto } from './dto/create-event.dto.ts';
 import type { EventListQueryDto } from './dto/event-list-query.dto.ts';
 import type { UpdateEventInput } from './dto/update-event.dto.ts';
+
+const PUBLIC_EVENT_CACHE_VERSION_KEY = 'events:public:cache-version';
+const PUBLIC_EVENT_CACHE_TTL_SECONDS = 60;
+const EVENT_DATE_FIELDS = new Set([
+  'startsAt',
+  'saleStartsAt',
+  'cancellationDeadlineAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+export interface PublicEventList {
+  data: Event[];
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
 
 export interface EventPrincipal {
   sub: string;
@@ -20,7 +44,10 @@ export interface EventPrincipal {
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly prismaService: PrismaService) {}
+  constructor(
+    private readonly prismaService: PrismaService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+  ) {}
 
   async create(
     input: CreateEventDto,
@@ -32,7 +59,7 @@ export class EventsService {
       input.cancellationDeadlineAt,
     );
 
-    return this.prismaService.prisma.event.create({
+    const event = await this.prismaService.prisma.event.create({
       data: {
         ownerId: principal.sub,
         title: input.title,
@@ -50,19 +77,36 @@ export class EventsService {
           : {}),
       },
     });
+    await this.invalidatePublicCache();
+    return event;
   }
 
-  listPublic(query: EventListQueryDto) {
+  async listPublic(query: EventListQueryDto): Promise<PublicEventList> {
+    const version = await this.getPublicCacheVersion();
+    const cacheKey = this.getPublicListCacheKey(query, version);
+    const cached = await this.redis.get(cacheKey);
+    if (cached !== null) {
+      return this.deserializeCached<PublicEventList>(cached);
+    }
+
     const builder = this.newEventQueryBuilder().where({
       status: { in: [EventStatus.SCHEDULED, EventStatus.ON_SALE] },
     });
 
     this.applyListFilters(builder, query);
 
-    return builder
+    const result = await builder
       .orderBy({ startsAt: 'asc' })
       .paginate(query.page, query.limit)
       .findAll();
+
+    await this.redis.set(
+      cacheKey,
+      JSON.stringify(result),
+      'EX',
+      PUBLIC_EVENT_CACHE_TTL_SECONDS,
+    );
+    return result;
   }
 
   listManageable(query: EventListQueryDto, principal: EventPrincipal) {
@@ -79,13 +123,28 @@ export class EventsService {
       .findAll();
   }
 
-  findPublicById(id: string): Promise<Event> {
-    return this.newEventQueryBuilder()
+  async findPublicById(id: string): Promise<Event> {
+    const version = await this.getPublicCacheVersion();
+    const cacheKey = `events:public:${version}:event:${id}`;
+    const cached = await this.redis.get(cacheKey);
+    if (cached !== null) {
+      return this.deserializeCached<Event>(cached);
+    }
+
+    const event = await this.newEventQueryBuilder()
       .where({
         id,
         status: { in: [EventStatus.SCHEDULED, EventStatus.ON_SALE] },
       })
       .findOne();
+
+    await this.redis.set(
+      cacheKey,
+      JSON.stringify(event),
+      'EX',
+      PUBLIC_EVENT_CACHE_TTL_SECONDS,
+    );
+    return event;
   }
 
   async findManageableById(
@@ -140,10 +199,12 @@ export class EventsService {
     }
     if (input.status !== undefined) data.status = input.status;
 
-    return this.prismaService.prisma.event.update({
+    const updatedEvent = await this.prismaService.prisma.event.update({
       where: { id: event.id },
       data,
     });
+    await this.invalidatePublicCache();
+    return updatedEvent;
   }
 
   cancel(id: string, principal: EventPrincipal): Promise<Event> {
@@ -164,6 +225,7 @@ export class EventsService {
 
     try {
       await this.prismaService.prisma.event.delete({ where: { id } });
+      await this.invalidatePublicCache();
     } catch (error) {
       if (this.isForeignKeyConstraintError(error)) {
         throw new ConflictException(
@@ -179,6 +241,43 @@ export class EventsService {
     return new QueryBuilder<Event, Prisma.EventWhereInput>(
       this.prismaService.prisma.event,
     );
+  }
+
+  private async getPublicCacheVersion(): Promise<number> {
+    const version = await this.redis.get(PUBLIC_EVENT_CACHE_VERSION_KEY);
+    return version === null ? 0 : Number(version);
+  }
+
+  private getPublicListCacheKey(
+    query: EventListQueryDto,
+    version: number,
+  ): string {
+    const normalizedQuery = {
+      page: query.page,
+      limit: query.limit,
+      search: query.search,
+      venue: query.venue,
+      category: query.category,
+      startsAtFrom: query.startsAtFrom?.toISOString(),
+      startsAtTo: query.startsAtTo?.toISOString(),
+    };
+    const queryHash = createHash('sha256')
+      .update(JSON.stringify(normalizedQuery))
+      .digest('hex');
+
+    return `events:public:${version}:list:${queryHash}`;
+  }
+
+  private async invalidatePublicCache(): Promise<void> {
+    await this.redis.incr(PUBLIC_EVENT_CACHE_VERSION_KEY);
+  }
+
+  private deserializeCached<T>(cached: string): T {
+    return JSON.parse(cached, (key: string, value: unknown) =>
+      EVENT_DATE_FIELDS.has(key) && typeof value === 'string'
+        ? new Date(value)
+        : value,
+    ) as T;
   }
 
   private applyListFilters(
