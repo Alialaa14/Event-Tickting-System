@@ -39,15 +39,26 @@ export class QueryBuilder<T, W extends object = object> {
  private buildWhere(operator: LogicalOperator): object {
     return this.filters.length ? { [operator]: this.filters } : {};
   }
-  async findOne(Operator:LogicalOperator="AND"): Promise<T> {
+  async findOne(
+    operator: LogicalOperator = 'AND',
+    notFoundMessage = 'Record not found',
+  ): Promise<T> {
     if (!this.filters.length) throw new Error("Requires filter")
     const record = await this.model.findFirst({
-      where: this.buildWhere(Operator),
+      where: this.buildWhere(operator),
       orderBy: this.order,
       include: this.selection,
     });
-    if (!record) throw new NotFoundException('Record not found');
+    if (!record) throw new NotFoundException(notFoundMessage);
     return record;
+  }
+
+  findMany(operator: LogicalOperator = 'AND'): Promise<T[]> {
+    return this.model.findMany({
+      where: this.buildWhere(operator),
+      orderBy: this.order,
+      include: this.selection,
+    });
   }
 
   async findAll(Operator:LogicalOperator="AND") {
