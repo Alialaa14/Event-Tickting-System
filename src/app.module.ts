@@ -5,6 +5,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './common/guards/auth.guard.ts';
 import { AuthorizationGuard } from './common/guards/Authorization.gurad.ts';
 import { EventsModule } from './Events/events.module.ts';
+import { PriceTiersModule } from './PriceTiers/price-tiers.module.ts';
 import { SeatsModule } from './Seats/seats.module.ts';
 import { TokenModule } from './utils/Tokens/Token.module.ts';
 
@@ -17,6 +18,7 @@ import { TokenModule } from './utils/Tokens/Token.module.ts';
     AuthModule,
     EventsModule,
     SeatsModule,
+    PriceTiersModule,
   ],
   controllers: [],
   providers: [
