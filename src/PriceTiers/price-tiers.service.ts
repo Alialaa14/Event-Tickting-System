@@ -59,6 +59,13 @@ export class PriceTiersService {
       .findMany();
   }
 
+  findPublicForEvent(eventId: string): Promise<PriceTier[]> {
+    return this.newPriceTierQueryBuilder()
+      .where({ eventId })
+      .orderBy([{ amount: 'asc' }, { name: 'asc' }])
+      .findMany();
+  }
+
   async findOne(
     eventId: string,
     priceTierId: string,

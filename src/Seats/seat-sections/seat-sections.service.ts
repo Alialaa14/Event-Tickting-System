@@ -55,6 +55,13 @@ export class SeatSectionsService {
       .findMany();
   }
 
+  findPublicForEvent(eventId: string): Promise<SeatSection[]> {
+    return this.newSeatSectionQueryBuilder()
+      .where({ eventId })
+      .orderBy({ name: 'asc' })
+      .findMany();
+  }
+
   async findOne(
     eventId: string,
     sectionId: string,

@@ -108,6 +108,20 @@ describe('PriceTiersService', () => {
     });
   });
 
+  it('lists public price tiers through the price-tier service', async () => {
+    prismaService.prisma.priceTier.findMany.mockResolvedValue([priceTier]);
+
+    await expect(
+      service.findPublicForEvent('event-1'),
+    ).resolves.toEqual([priceTier]);
+    expect(prismaService.prisma.priceTier.findMany).toHaveBeenCalledWith({
+      where: { AND: [{ eventId: 'event-1' }] },
+      orderBy: [{ amount: 'asc' }, { name: 'asc' }],
+      include: undefined,
+    });
+    expect(prismaService.prisma.event.findFirst).not.toHaveBeenCalled();
+  });
+
   it('finds a price tier scoped to its event', async () => {
     prismaService.prisma.priceTier.findFirst.mockResolvedValue(priceTier);
 

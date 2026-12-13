@@ -177,15 +177,17 @@ model Seat {
   seatNumber      String
   status          SeatStatus    @default(AVAILABLE)
   heldUntil       DateTime?
-  activeBookingId String?       @unique
+  activeBookingId String?       
   activeBooking   Booking?      @relation("SeatActiveBooking", fields: [activeBookingId], references: [id], onDelete: SetNull)
   bookingSeats    BookingSeat[]
   tickets         Ticket[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  @@unique([eventId, rowLabel, seatNumber])
-  @@index([eventId, status])
+  @@unique([eventId, rowLabel, seatNumber , sectionId])
+  @@index([eventId, sectionId, status])  // seat map per section, availability counts
+  @@index([activeBookingId])             // seats of a booking (confirm/release)
+  @@index([status, heldUntil])           // expiry job for stale holds
   @@map("seats")
 }
 
