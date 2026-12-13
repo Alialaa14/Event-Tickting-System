@@ -7,7 +7,10 @@ import { AuthorizationGuard } from './common/guards/Authorization.gurad.ts';
 import { EventsModule } from './Events/events.module.ts';
 import { PriceTiersModule } from './PriceTiers/price-tiers.module.ts';
 import { SeatsModule } from './Seats/seats.module.ts';
+import { UsersModule } from './Users/users.module.ts';
+import { IdempotencyModule } from './Idempotency/idempotency.module.ts';
 import { TokenModule } from './utils/Tokens/Token.module.ts';
+import { BookingModule } from './Booking/booking.module.ts';
 
 @Module({
   imports: [
@@ -19,6 +22,9 @@ import { TokenModule } from './utils/Tokens/Token.module.ts';
     EventsModule,
     SeatsModule,
     PriceTiersModule,
+    UsersModule,
+    IdempotencyModule,
+    BookingModule,
   ],
   controllers: [],
   providers: [

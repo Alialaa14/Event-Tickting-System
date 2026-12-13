@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/browser.ts';
 import type { Seat } from '../../generated/prisma/browser.ts';
@@ -12,6 +14,21 @@ import { QueryBuilder } from '../utils/queryBuilder/queryBuilder.service.ts';
 import { SeatSectionsService } from './seat-sections/seat-sections.service.ts';
 import type { SeatListQueryDto } from './dto/seat-list-query.dto.ts';
 import type { UpdateSeatDto } from './dto/update-seat.dto.ts';
+
+const seatWithPriceTierInclude = {
+  priceTier: {
+    select: {
+      id: true,
+      amount: true,
+      currency: true,
+    },
+  },
+} satisfies Prisma.SeatInclude;
+
+export type SeatWithPriceTier = Prisma.SeatGetPayload<{
+  include: typeof seatWithPriceTierInclude;
+}>;
+
 type RowResult = {
   rowLabel: string;
   requested: number;
@@ -41,7 +58,7 @@ export class SeatService {
         user:EventPrincipal , 
         seats :  {rowLabel:string , count:number , startFrom:number}[]
     ){
-     await this.assertEvent(eventId , user)
+     await this.assertEventByAdmin(eventId , user)
      await this.assertPriceTier(eventId , priceTier , user)
      const Section = await this.assertSeatSection(eventId , seatSection , user)
      // i will built logic that makes the excution way differ from bg process or async call 
@@ -67,6 +84,7 @@ export class SeatService {
         }}
         else {
             // i will do it in a bg proccess
+            //todo
         }
     }
         
@@ -75,7 +93,7 @@ export class SeatService {
           query: SeatListQueryDto,
           user: EventPrincipal,
         ) {
-          await this.assertEvent(eventId, user);
+          await this.assertEventByAdmin(eventId, user);
 
           return this.buildSeatFilter(eventId, query)
             .orderBy([{ sectionId: 'asc' }, { rowLabel: 'asc' }, { seatNumber: 'asc' }])
@@ -88,8 +106,38 @@ export class SeatService {
           seatId: string,
           user: EventPrincipal,
         ): Promise<Seat> {
-          await this.assertEvent(eventId, user);
+          await this.assertEventByAdmin(eventId, user);
           return this.findSeatOrThrow(eventId, seatId);
+        }
+
+        async getSeatsByIds(
+          eventId: string,
+          seatIds: string[],
+          transaction?: Prisma.TransactionClient,
+        ): Promise<SeatWithPriceTier[]> {
+          if (new Set(seatIds).size !== seatIds.length) {
+            throw new BadRequestException('Seat ids must be unique');
+          }
+          if (seatIds.length === 0) return [];
+
+          const args = {
+            where: {
+              eventId,
+              id: { in: seatIds },
+            },
+            include: seatWithPriceTierInclude,
+          };
+          const seats = transaction
+            ? await transaction.seat.findMany(args)
+            : await this.prismaService.prisma.seat.findMany(args);
+
+          if (seats.length !== seatIds.length) {
+            throw new NotFoundException(
+              'One or more seats were not found for this event',
+            );
+          }
+
+          return seats;
         }
 
         async updateSeat(
@@ -98,7 +146,7 @@ export class SeatService {
           input: UpdateSeatDto,
           user: EventPrincipal,
         ): Promise<Seat> {
-          await this.assertEvent(eventId, user);
+          await this.assertEventByAdmin(eventId, user);
           await this.findSeatOrThrow(eventId, seatId);
 
           if (input.priceTierId !== undefined) {
@@ -150,7 +198,7 @@ export class SeatService {
           user: EventPrincipal,
           rowLabel?: string,
         ): Promise<{ count: number }> {
-          await this.assertEvent(eventId, user);
+          await this.assertEventByAdmin(eventId, user);
           await this.assertSeatSection(eventId, sectionId, user);
           await this.assertPriceTier(eventId, priceTierId, user);
 
@@ -172,7 +220,7 @@ export class SeatService {
           seatId: string,
           user: EventPrincipal,
         ): Promise<void> {
-          await this.assertEvent(eventId, user);
+          await this.assertEventByAdmin(eventId, user);
           await this.findSeatOrThrow(eventId, seatId);
 
           const result = await this.prismaService.prisma.seat.deleteMany({
@@ -196,7 +244,7 @@ export class SeatService {
           user: EventPrincipal,
           rowLabel?: string,
         ): Promise<{ count: number }> {
-          await this.assertEvent(eventId, user);
+          await this.assertEventByAdmin(eventId, user);
           await this.assertSeatSection(eventId, sectionId, user);
 
           const where: Prisma.SeatWhereInput = {
@@ -229,8 +277,12 @@ export class SeatService {
      
 
 
-    private async assertEvent(eventId:string , user:EventPrincipal ) {
+    private async assertEventByAdmin(eventId:string , user:EventPrincipal ) {
        return await this.eventService.findManageableById(eventId , user)
+    }
+
+    async assertEvent(eventId:string) {
+      return await this.eventService.findPublicById(eventId)
     }
 
     private async assertPriceTier(eventId:string,priceTier:string , user:EventPrincipal) {
@@ -349,3 +401,5 @@ export class SeatService {
     : `${summary}. ${rowsInfo}`;
 }
 }
+
+//todo : inject redis caching for seat maps 

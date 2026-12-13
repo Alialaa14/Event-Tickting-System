@@ -11,6 +11,7 @@ export class QueryBuilder<T, W extends object = object> {
   private filters: W[] = [];
   private order?: object;
   private selection?: object;
+  private selectionType: 'include' | 'select' = 'include';
   private page = 1;
   private limit = 10;
 
@@ -28,6 +29,13 @@ export class QueryBuilder<T, W extends object = object> {
 
   include(include: object): this {
     this.selection = include;
+    this.selectionType = 'include';
+    return this;
+  }
+
+  select(select: object): this {
+    this.selection = select;
+    this.selectionType = 'select';
     return this;
   }
 
@@ -47,7 +55,7 @@ export class QueryBuilder<T, W extends object = object> {
     const record = await this.model.findFirst({
       where: this.buildWhere(operator),
       orderBy: this.order,
-      include: this.selection,
+      ...this.buildSelection(),
     });
     if (!record) throw new NotFoundException(notFoundMessage);
     return record;
@@ -57,7 +65,7 @@ export class QueryBuilder<T, W extends object = object> {
     return this.model.findMany({
       where: this.buildWhere(operator),
       orderBy: this.order,
-      include: this.selection,
+      ...this.buildSelection(),
     });
   }
 
@@ -67,7 +75,7 @@ export class QueryBuilder<T, W extends object = object> {
       this.model.findMany({
         where,
         orderBy: this.order,
-        include: this.selection,
+        ...this.buildSelection(),
         skip: (this.page - 1) * this.limit,
         take: this.limit,
       }),
@@ -78,6 +86,12 @@ export class QueryBuilder<T, W extends object = object> {
       data,
       meta: { page: this.page, limit: this.limit, total, totalPages: Math.ceil(total / this.limit) },
     };
+  }
+
+  private buildSelection(): object {
+    return this.selectionType === 'select'
+      ? { select: this.selection }
+      : { include: this.selection };
   }
 }
 
