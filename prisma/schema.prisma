@@ -51,6 +51,19 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum WalletTransactionType {
+  SALE
+  REFUND
+  PAYOUT
+}
+
+enum WalletTransactionStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
 enum TicketStatus {
   ISSUED
   USED
@@ -70,17 +83,19 @@ enum NotificationStatus {
 }
 
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
-  passwordHash  String?
-  role          UserRole       @default(CLIENT)
-  name          String?
-  refreshTokens RefreshToken[]
-  oauthAccounts OAuthAccount[]
-  bookings      Booking[]
-  ownedEvents   Event[]        @relation("EventOwner")
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id                 String              @id @default(cuid())
+  email              String              @unique
+  passwordHash       String?
+  role               UserRole            @default(CLIENT)
+  name               String?
+  refreshTokens      RefreshToken[]
+  oauthAccounts      OAuthAccount[]
+  bookings           Booking[]
+  ownedEvents        Event[]             @relation("EventOwner")
+  ownerWallets       OwnerWallet[]
+  walletTransactions WalletTransaction[] @relation("WalletTransactionClient")
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 
   @@map("users")
 }
@@ -192,26 +207,27 @@ model Seat {
 }
 
 model Booking {
-  id                 String         @id @default(cuid())
+  id                 String              @id @default(cuid())
   userId             String
-  user               User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
   eventId            String
-  event              Event          @relation(fields: [eventId], references: [id], onDelete: Restrict)
-  status             BookingStatus  @default(RESERVED)
+  event              Event               @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  status             BookingStatus       @default(RESERVED)
   holdExpiresAt      DateTime?
   expiredAt          DateTime?
   cancelledAt        DateTime?
   cancellationReason String?
   confirmedAt        DateTime?
   idempotencyKey     String?
-  heldSeats          Seat[]         @relation("SeatActiveBooking")
+  heldSeats          Seat[]              @relation("SeatActiveBooking")
   bookingSeats       BookingSeat[]
   payments           Payment[]
+  walletTransactions WalletTransaction[]
   tickets            Ticket[]
   outboxEvents       OutboxEvent[]
   notifications      Notification[]
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt])
@@ -236,23 +252,69 @@ model BookingSeat {
 }
 
 model Payment {
-  id                String                   @id @default(cuid())
-  bookingId         String
-  booking           Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
-  provider          String
-  providerPaymentId String?
-  status            PaymentStatus            @default(PENDING)
-  amount            Int
-  currency          String
-  refundedAmount    Int                      @default(0)
-  refundedAt        DateTime?
-  failureReason     String?
-  webhookDeliveries PaymentWebhookDelivery[]
-  createdAt         DateTime                 @default(now())
-  updatedAt         DateTime                 @updatedAt
+  id                 String                   @id @default(cuid())
+  bookingId          String
+  booking            Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  provider           String
+  providerPaymentId  String?
+  status             PaymentStatus            @default(PENDING)
+  amount             Int
+  currency           String
+  refundedAmount     Int                      @default(0)
+  refundedAt         DateTime?
+  failureReason      String?
+  webhookDeliveries  PaymentWebhookDelivery[]
+  walletTransactions WalletTransaction[]
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
 
   @@index([bookingId, status])
   @@map("payments")
+}
+
+model OwnerWallet {
+  id               String              @id @default(cuid())
+  ownerId          String
+  owner            User                @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  currency         String
+  availableBalance Int                 @default(0)
+  pendingBalance   Int                 @default(0)
+  transactions     WalletTransaction[]
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@unique([ownerId, currency])
+  @@map("owner_wallets")
+}
+
+model WalletTransaction {
+  id                    String                  @id @default(cuid())
+  walletId              String
+  wallet                OwnerWallet             @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  clientId              String?
+  client                User?                   @relation("WalletTransactionClient", fields: [clientId], references: [id], onDelete: Restrict)
+  bookingId             String?
+  booking               Booking?                @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  paymentId             String?
+  payment               Payment?                @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  type                  WalletTransactionType
+  status                WalletTransactionStatus @default(PENDING)
+  amount                Int
+  currency              String
+  provider              String?
+  providerTransactionId String?
+  idempotencyKey        String?
+  description           String?
+  cancelledAt           DateTime?
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+
+  @@unique([walletId, idempotencyKey])
+  @@index([walletId, createdAt])
+  @@index([clientId, createdAt])
+  @@index([bookingId])
+  @@index([paymentId])
+  @@map("wallet_transactions")
 }
 
 model PaymentWebhookDelivery {

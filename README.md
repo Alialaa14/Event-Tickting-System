@@ -57,6 +57,31 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+### E2E database
+
+The HTTP e2e suite requires `E2E_DATABASE_URL` to point to a dedicated
+PostgreSQL database whose name contains `test` or `e2e`. It never falls back to
+the normal `DATABASE_URL`, does not reset the database, and always mocks Redis.
+Paymob is mocked by default. To create a real Paymob sandbox intention, set
+`E2E_PAYMOB_MODE` to `sandbox` and provide sandbox credentials through local
+environment variables. This creates a checkout intent only; it does not
+complete checkout or charge a card.
+
+```powershell
+$env:E2E_DATABASE_URL = "postgresql://user:password@localhost:5432/events_e2e"
+$env:DATABASE_URL = $env:E2E_DATABASE_URL
+$env:E2E_PAYMOB_MODE = "sandbox"
+$env:E2E_PAYMOB_SECRET_KEY = "<Paymob sandbox secret key>"
+$env:E2E_PAYMOB_PUBLIC_KEY = "<Paymob sandbox public key>"
+$env:E2E_PAYMOB_INTEGRATION_ID = "<Paymob sandbox integration ID>"
+npx prisma migrate deploy
+npm run test:e2e
+```
+
+For mocked checkout, omit `E2E_PAYMOB_MODE` and the Paymob credentials. Never
+use production Paymob credentials or a production database for this suite. It
+removes only the rows created for its uniquely named e2e users.
+
 ## Organizer authentication
 
 Organizer accounts can be created with `POST /auth/organizer/register` or through

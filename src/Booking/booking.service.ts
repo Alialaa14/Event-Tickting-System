@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -16,6 +17,7 @@ import { BookingStatus, UserRole } from "../../generated/prisma/enums.ts";
 import { Prisma } from "../../generated/prisma/browser.ts";
 import { QueryBuilder } from "../utils/queryBuilder/queryBuilder.service.ts";
 import type { Booking } from "../../generated/prisma/browser.ts";
+import type { IdempotencyRecord } from "../../generated/prisma/browser.ts";
 const SCOPE = "BOOKING"
 const PATH = "/api/v1/events/:eventId/bookings" 
 const METHOD = "POST" 
@@ -110,15 +112,23 @@ export class BookingService {
      send Notification 
     */
     async createBooking(User:UserPrincipal , eventId:string , seats:string[] , idempotency:string){
-            const existing = await this.idemPotencyService.findByRequest(SCOPE , User.sub ,eventId ,  seats)
-             
+            let existing: IdempotencyRecord | undefined;
+            try {
+              existing = await this.idemPotencyService.findByRequest(
+                SCOPE,
+                User.sub,
+                eventId,
+                seats,
+              );
+            } catch (error) {
+              if (!(error instanceof NotFoundException)) throw error;
+            }
+
+            if (existing) {
+              return this.getBooking({ idempotencyKey: existing.key });
+            }
+
         try {
-            const booking = await this.getBooking({
-                idempotencyKey:existing.key
-            })
-
-            if (booking) return booking
-
             await this.assertUserOrThrow(User.sub , User)
             await this.seatService.assertEvent(eventId)
             const heldSeats = await this.seatService.getSeatsByIds(
@@ -176,7 +186,7 @@ export class BookingService {
                 statusCode:201 , 
                 response: this.toResponse(booking) , 
                 expiresAt:holdExpiresAt
-               })
+               }, tx)
                
                return {
                 data:this.toResponse(booking) ,
@@ -494,7 +504,85 @@ export class BookingService {
         return stale
     }
 
+    async updateBookingExpiry(
+      bookingId: string,
+      ttl: number,
+    ): Promise<BookingResponse> {
+      if (!Number.isSafeInteger(ttl) || ttl <= 0) {
+        throw new BadRequestException(
+          'Booking expiry extension must be a positive number of milliseconds',
+        );
+      }
 
+      return this.prismaService.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        const booking = await tx.booking.findUnique({
+          where: { id: bookingId },
+          select: {
+            id: true,
+            status: true,
+            holdExpiresAt: true,
+            bookingSeats: { select: { seatId: true } },
+          },
+        });
+
+        if (!booking) {
+          throw new NotFoundException('Booking not found');
+        }
+        if (
+          booking.status !== BookingStatus.RESERVED ||
+          !booking.holdExpiresAt ||
+          booking.holdExpiresAt <= now
+        ) {
+          throw new ConflictException(
+            'Only reserved bookings with an active hold can be extended',
+          );
+        }
+        if (booking.bookingSeats.length === 0) {
+          throw new ConflictException('Booking has no seats to extend');
+        }
+
+        const holdExpiresAt = new Date(
+          booking.holdExpiresAt.getTime() + ttl,
+        );
+        if (Number.isNaN(holdExpiresAt.getTime())) {
+          throw new BadRequestException('Booking expiry extension is too large');
+        }
+
+        const updated = await tx.booking.updateMany({
+          where: {
+            id: bookingId,
+            status: BookingStatus.RESERVED,
+            holdExpiresAt: booking.holdExpiresAt,
+          },
+          data: { holdExpiresAt },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException('Booking expiry could not be extended');
+        }
+
+        const updatedSeatCount = await this.seatInventory.updateHeldSeatsExpiry(
+          bookingId,
+          holdExpiresAt,
+          tx,
+        );
+        if (updatedSeatCount !== booking.bookingSeats.length) {
+          throw new ConflictException(
+            'Not all booking seats are currently held',
+          );
+        }
+
+        const updatedBooking = await tx.booking.findUnique({
+          where: { id: bookingId },
+          include: bookingWithSeatsInclude,
+        });
+        if (!updatedBooking) {
+          throw new NotFoundException('Booking not found');
+        }
+
+        return this.toResponseWithSeats(updatedBooking);
+      });
+    }
  
     private newBookingQueryBuilder():QueryBuilder<Booking , Prisma.BookingWhereInput>{
         return new QueryBuilder<Booking, Prisma.BookingWhereInput>(this.prismaService.prisma.booking)

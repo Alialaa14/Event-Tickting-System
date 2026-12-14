@@ -81,6 +81,28 @@ export class SeatInventoryService {
       : this.prismaService.prisma.seat.updateMany(args);
   }
 
+  async updateHeldSeatsExpiry(
+    bookingId: string,
+    heldUntil: Date,
+    transaction?: Prisma.TransactionClient,
+  ): Promise<number> {
+    if (heldUntil <= new Date()) {
+      throw new BadRequestException('Seat hold expiration must be in the future');
+    }
+
+    return this.withTransaction(transaction, async (tx) => {
+      const result = await tx.seat.updateMany({
+        where: {
+          activeBookingId: bookingId,
+          status: SeatStatus.HELD,
+        },
+        data: { heldUntil },
+      });
+
+      return result.count;
+    });
+  }
+
   async confirmSeats(
     bookingId: string,
     now = new Date(),
