@@ -71,6 +71,7 @@ const transaction = {
 const seatInventoryService = {
   releaseSeats: vi.fn(),
   confirmSeats: vi.fn(),
+  updateHeldSeatsExpiry: vi.fn(),
 };
 const seatService = { getSeatsByIds: vi.fn() };
 const usersService = { getUserById: vi.fn() };
@@ -453,5 +454,64 @@ describe('BookingService', () => {
     expect(seatService.getSeatsByIds).not.toHaveBeenCalled();
     expect(seatInventoryService.releaseSeats).not.toHaveBeenCalled();
     expect(transaction.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('extends the booking and all of its held seats in one transaction', async () => {
+    const existingExpiry = new Date(Date.now() + 60_000);
+    const newExpiry = new Date(existingExpiry.getTime() + 120_000);
+    const reservedBooking = {
+      id: 'booking-1',
+      status: BookingStatus.RESERVED,
+      holdExpiresAt: existingExpiry,
+      bookingSeats: [{ seatId: 'seat-1' }],
+    };
+    transaction.booking.findUnique
+      .mockResolvedValueOnce(reservedBooking)
+      .mockResolvedValueOnce({
+        ...booking,
+        status: BookingStatus.RESERVED,
+        holdExpiresAt: newExpiry,
+      });
+    transaction.booking.updateMany.mockResolvedValue({ count: 1 });
+    seatInventoryService.updateHeldSeatsExpiry.mockResolvedValue(1);
+
+    await expect(
+      service.updateBookingExpiry('booking-1', 120_000),
+    ).resolves.toMatchObject({
+      bookingId: 'booking-1',
+      status: BookingStatus.RESERVED,
+      expiresAt: newExpiry,
+    });
+
+    expect(transaction.booking.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'booking-1',
+        status: BookingStatus.RESERVED,
+        holdExpiresAt: existingExpiry,
+      },
+      data: { holdExpiresAt: newExpiry },
+    });
+    expect(seatInventoryService.updateHeldSeatsExpiry).toHaveBeenCalledWith(
+      'booking-1',
+      newExpiry,
+      transaction,
+    );
+    expect(prismaService.prisma.$transaction).toHaveBeenCalledOnce();
+  });
+
+  it('rejects extending a booking when a held seat is missing', async () => {
+    const existingExpiry = new Date(Date.now() + 60_000);
+    transaction.booking.findUnique.mockResolvedValue({
+      id: 'booking-1',
+      status: BookingStatus.RESERVED,
+      holdExpiresAt: existingExpiry,
+      bookingSeats: [{ seatId: 'seat-1' }],
+    });
+    transaction.booking.updateMany.mockResolvedValue({ count: 1 });
+    seatInventoryService.updateHeldSeatsExpiry.mockResolvedValue(0);
+
+    await expect(
+      service.updateBookingExpiry('booking-1', 120_000),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

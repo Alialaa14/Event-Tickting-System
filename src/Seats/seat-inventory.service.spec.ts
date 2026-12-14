@@ -143,6 +143,36 @@ describe('SeatInventoryService', () => {
     });
   });
 
+  it('updates the expiry only for held seats associated with the booking', async () => {
+    transaction.seat.updateMany.mockResolvedValue({ count: 2 });
+    const heldUntil = new Date(Date.now() + 60_000);
+
+    await expect(
+      service.updateHeldSeatsExpiry('booking-1', heldUntil),
+    ).resolves.toBe(2);
+    expect(transaction.seat.updateMany).toHaveBeenCalledWith({
+      where: {
+        activeBookingId: 'booking-1',
+        status: SeatStatus.HELD,
+      },
+      data: { heldUntil },
+    });
+  });
+
+  it('uses the supplied transaction when updating held seat expiries', async () => {
+    transaction.seat.updateMany.mockResolvedValue({ count: 1 });
+    const tx = transaction as unknown as Prisma.TransactionClient;
+
+    await service.updateHeldSeatsExpiry(
+      'booking-1',
+      new Date(Date.now() + 60_000),
+      tx,
+    );
+
+    expect(prismaService.prisma.$transaction).not.toHaveBeenCalled();
+    expect(transaction.seat.updateMany).toHaveBeenCalledOnce();
+  });
+
   it('releases expired holds back to availability', async () => {
     const now = new Date('2027-01-01T12:00:00.000Z');
     prismaService.prisma.seat.updateMany.mockResolvedValue({ count: 3 });

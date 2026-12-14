@@ -11,6 +11,7 @@ import { UsersModule } from './Users/users.module.ts';
 import { IdempotencyModule } from './Idempotency/idempotency.module.ts';
 import { TokenModule } from './utils/Tokens/Token.module.ts';
 import { BookingModule } from './Booking/booking.module.ts';
+import { WalletPaymentModule } from './Payment/walletPayment/walletPayment.module.ts';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { BookingModule } from './Booking/booking.module.ts';
     UsersModule,
     IdempotencyModule,
     BookingModule,
+    WalletPaymentModule,
   ],
   controllers: [],
   providers: [
