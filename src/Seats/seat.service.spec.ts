@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { SeatStatus, UserRole } from '../../generated/prisma/enums.ts';
+import { Prisma } from '../../generated/prisma/browser.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import { EventsService } from '../Events/events.service.ts';
 import { PriceTiersService } from '../PriceTiers/price-tiers.service.ts';
@@ -103,6 +104,57 @@ describe('SeatService', () => {
       orderBy: undefined,
       include: undefined,
     });
+  });
+
+  it('gets every requested event seat with its price-tier snapshot fields', async () => {
+    const seatsWithTiers = [
+      {
+        ...seat,
+        priceTier: {
+          id: 'tier-1',
+          amount: 5000,
+          currency: 'Egp',
+        },
+      },
+    ];
+    prismaService.prisma.seat.findMany.mockResolvedValue(seatsWithTiers);
+
+    await expect(
+      service.getSeatsByIds('event-1', ['seat-1']),
+    ).resolves.toEqual(seatsWithTiers);
+    expect(prismaService.prisma.seat.findMany).toHaveBeenCalledWith({
+      where: { eventId: 'event-1', id: { in: ['seat-1'] } },
+      include: {
+        priceTier: {
+          select: { id: true, amount: true, currency: true },
+        },
+      },
+    });
+  });
+
+  it('rejects when any requested seat does not belong to the event', async () => {
+    prismaService.prisma.seat.findMany.mockResolvedValue([]);
+
+    await expect(
+      service.getSeatsByIds('event-1', ['seat-1']),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('loads seats through the supplied transaction client', async () => {
+    const seatsWithTiers = [
+      {
+        ...seat,
+        priceTier: { id: 'tier-1', amount: 5000, currency: 'Egp' },
+      },
+    ];
+    const transaction = {
+      seat: { findMany: vi.fn().mockResolvedValue(seatsWithTiers) },
+    } as unknown as Prisma.TransactionClient;
+
+    await expect(
+      service.getSeatsByIds('event-1', ['seat-1'], transaction),
+    ).resolves.toEqual(seatsWithTiers);
+    expect(prismaService.prisma.seat.findMany).not.toHaveBeenCalled();
   });
 
   it('updates seat fields only for an available, unbooked seat', async () => {

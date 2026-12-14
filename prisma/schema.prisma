@@ -199,6 +199,7 @@ model Booking {
   event              Event          @relation(fields: [eventId], references: [id], onDelete: Restrict)
   status             BookingStatus  @default(RESERVED)
   holdExpiresAt      DateTime?
+  expiredAt          DateTime?
   cancelledAt        DateTime?
   cancellationReason String?
   confirmedAt        DateTime?

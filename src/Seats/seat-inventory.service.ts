@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/browser.ts';
 import { BookingStatus, SeatStatus } from '../../generated/prisma/enums.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 
@@ -15,6 +16,7 @@ export class SeatInventoryService {
     bookingId: string,
     seatIds: string[],
     heldUntil: Date,
+    transaction?: Prisma.TransactionClient,
   ): Promise<number> {
     if (seatIds.length === 0 || new Set(seatIds).size !== seatIds.length) {
       throw new BadRequestException(
@@ -25,8 +27,8 @@ export class SeatInventoryService {
       throw new BadRequestException('Seat hold expiration must be in the future');
     }
 
-    return this.prismaService.prisma.$transaction(async (transaction) => {
-      const booking = await transaction.booking.findFirst({
+    return this.withTransaction(transaction, async (tx) => {
+      const booking = await tx.booking.findFirst({
         where: { id: bookingId, status: BookingStatus.RESERVED },
         select: { id: true, eventId: true },
       });
@@ -34,7 +36,7 @@ export class SeatInventoryService {
         throw new NotFoundException('Reserved booking not found');
       }
 
-      const result = await transaction.seat.updateMany({
+      const result = await tx.seat.updateMany({
         where: {
           id: { in: seatIds },
           eventId: booking.eventId,
@@ -58,8 +60,11 @@ export class SeatInventoryService {
     });
   }
 
-  releaseSeats(bookingId: string): Promise<{ count: number }> {
-    return this.prismaService.prisma.seat.updateMany({
+  releaseSeats(
+    bookingId: string,
+    transaction?: Prisma.TransactionClient,
+  ): Promise<{ count: number }> {
+    const args = {
       where: {
         activeBookingId: bookingId,
         status: SeatStatus.HELD,
@@ -69,12 +74,20 @@ export class SeatInventoryService {
         heldUntil: null,
         activeBookingId: null,
       },
-    });
+    };
+
+    return transaction
+      ? transaction.seat.updateMany(args)
+      : this.prismaService.prisma.seat.updateMany(args);
   }
 
-  async confirmSeats(bookingId: string, now = new Date()): Promise<number> {
-    return this.prismaService.prisma.$transaction(async (transaction) => {
-      const heldCount = await transaction.seat.count({
+  async confirmSeats(
+    bookingId: string,
+    now = new Date(),
+    transaction?: Prisma.TransactionClient,
+  ): Promise<number> {
+    return this.withTransaction(transaction, async (tx) => {
+      const heldCount = await tx.seat.count({
         where: {
           activeBookingId: bookingId,
           status: SeatStatus.HELD,
@@ -84,7 +97,7 @@ export class SeatInventoryService {
         throw new ConflictException('Booking has no held seats to confirm');
       }
 
-      const result = await transaction.seat.updateMany({
+      const result = await tx.seat.updateMany({
         where: {
           activeBookingId: bookingId,
           status: SeatStatus.HELD,
@@ -107,8 +120,11 @@ export class SeatInventoryService {
     });
   }
 
-  releaseExpiredHolds(now = new Date()): Promise<{ count: number }> {
-    return this.prismaService.prisma.seat.updateMany({
+  releaseExpiredHolds(
+    now = new Date(),
+    transaction?: Prisma.TransactionClient,
+  ): Promise<{ count: number }> {
+    const args = {
       where: {
         status: SeatStatus.HELD,
         heldUntil: { lte: now },
@@ -118,6 +134,19 @@ export class SeatInventoryService {
         heldUntil: null,
         activeBookingId: null,
       },
-    });
+    };
+
+    return transaction
+      ? transaction.seat.updateMany(args)
+      : this.prismaService.prisma.seat.updateMany(args);
+  }
+
+  private withTransaction<T>(
+    transaction: Prisma.TransactionClient | undefined,
+    operation: (transaction: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return transaction
+      ? operation(transaction)
+      : this.prismaService.prisma.$transaction(operation);
   }
 }

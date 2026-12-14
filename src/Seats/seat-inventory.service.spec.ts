@@ -1,4 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/browser.ts';
 import { BookingStatus, SeatStatus } from '../../generated/prisma/enums.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import { SeatInventoryService } from './seat-inventory.service.ts';
@@ -58,6 +59,24 @@ describe('SeatInventoryService', () => {
         activeBookingId: 'booking-1',
       },
     });
+  });
+
+  it('uses a supplied transaction instead of opening a nested transaction', async () => {
+    transaction.seat.updateMany.mockResolvedValue({ count: 1 });
+    const tx = transaction as unknown as Prisma.TransactionClient;
+
+    await expect(
+      service.holdSeats(
+        'booking-1',
+        ['seat-1'],
+        new Date(Date.now() + 60_000),
+        tx,
+      ),
+    ).resolves.toBe(1);
+
+    expect(prismaService.prisma.$transaction).not.toHaveBeenCalled();
+    expect(transaction.booking.findFirst).toHaveBeenCalled();
+    expect(transaction.seat.updateMany).toHaveBeenCalled();
   });
 
   it('rejects a partial hold so the transaction rolls back', async () => {
