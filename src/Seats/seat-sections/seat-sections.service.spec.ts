@@ -104,6 +104,20 @@ describe('SeatSectionsService', () => {
     });
   });
 
+  it('lists public seat sections through the section service', async () => {
+    prismaService.prisma.seatSection.findMany.mockResolvedValue([section]);
+
+    await expect(
+      service.findPublicForEvent('event-1'),
+    ).resolves.toEqual([section]);
+    expect(prismaService.prisma.seatSection.findMany).toHaveBeenCalledWith({
+      where: { AND: [{ eventId: 'event-1' }] },
+      orderBy: { name: 'asc' },
+      include: undefined,
+    });
+    expect(prismaService.prisma.event.findFirst).not.toHaveBeenCalled();
+  });
+
   it('returns a section only when it belongs to the requested event', async () => {
     prismaService.prisma.seatSection.findFirst.mockResolvedValue(section);
 
