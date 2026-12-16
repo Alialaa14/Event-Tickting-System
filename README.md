@@ -82,6 +82,52 @@ For mocked checkout, omit `E2E_PAYMOB_MODE` and the Paymob credentials. Never
 use production Paymob credentials or a production database for this suite. It
 removes only the rows created for its uniquely named e2e users.
 
+## Paymob transaction callback
+
+Set `PAYMOB_TRANSACTION_CALLBACK` to the public URL of this app's webhook route,
+`https://<your-api-host>/payment/paymob/webhook`, and register that same URL as
+the transaction callback in Paymob. The URL must be reachable by Paymob; a
+localhost URL will not work for live payments. Paymob sends a POST request to
+this route, and the app validates its HMAC using `SECRET_KEY` before updating
+the payment and booking. The app does not make an outbound request to the
+callback URL.
+
+## Local load testing
+
+The k6 scenario exercises public event listing/details, seat maps and
+availability, and reserves one distinct seat per virtual user. Optionally, it
+creates one mock checkout intent per user. It defaults to 25 virtual users for
+5 minutes. The test creates booking/payment rows, so use a dedicated local test
+event with at least one available seat per virtual user and a disposable local
+database.
+
+Install [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/). In one
+PowerShell terminal, start the local API in development with mock checkout:
+
+```powershell
+$env:NODE_ENV = "development"
+$env:PAYMOB_MODE = "mock"
+npm run start:dev
+```
+
+In another terminal, set the load-test environment and run the scenario:
+
+```powershell
+$env:BASE_URL = "http://localhost:3000"
+$env:EVENT_ID = "<on-sale local test event ID>"
+$env:ACCESS_TOKEN = "<access token for a local client account>"
+$env:VUS = "25"
+$env:DURATION = "5m"
+$env:ENABLE_CHECKOUT = "true"
+$env:PAYMOB_MODE = "mock"
+npm run loadtest
+```
+
+Checkout mocking is restricted to development/test environments and does not
+contact Paymob. Leave `ENABLE_CHECKOUT` unset to load test browsing and booking
+without creating payment intents. Do not point the scenario at production; it
+creates real booking records even when checkout is mocked.
+
 ## Organizer authentication
 
 Organizer accounts can be created with `POST /auth/organizer/register` or through

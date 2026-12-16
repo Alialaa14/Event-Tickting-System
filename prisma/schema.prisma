@@ -255,8 +255,7 @@ model Payment {
   id                 String                   @id @default(cuid())
   bookingId          String
   booking            Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
-  provider           String
-  providerPaymentId  String?
+  promentId  String?
   status             PaymentStatus            @default(PENDING)
   amount             Int
   currency           String

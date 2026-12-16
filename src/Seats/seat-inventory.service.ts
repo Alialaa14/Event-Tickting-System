@@ -128,7 +128,6 @@ export class SeatInventoryService {
         data: {
           status: SeatStatus.SOLD,
           heldUntil: null,
-          activeBookingId: null,
         },
       });
 

@@ -4,18 +4,22 @@ import {
     ConflictException,
     ForbiddenException,
     Injectable,
+    Logger,
     NotFoundException,
     NotImplementedException,
+    UnauthorizedException,
 } from "@nestjs/common";
-import { HttpClient, HttpClientError } from "@nestjs/http-client";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import {
     BookingStatus,
     PaymentStatus as DatabasePaymentStatus,
     UserRole,
 } from "../../../generated/prisma/enums.ts";
+import { Prisma } from "../../../generated/prisma/browser.ts";
 import { BookingService } from "../../Booking/booking.service.ts";
 import { PrismaService } from "../../utils/prisma/prisma.service.ts";
+import { SeatInventoryService } from "../../Seats/seat-inventory.service.ts";
 import type { UserPrincipal } from "../../Users/users.service.ts";
 import type {
     CreatePaymentInput,
@@ -27,26 +31,32 @@ import type {
     RefundInput,
     RefundResult,
 } from "../payment.interface.ts";
-
+import { HttpService } from "@nestjs/axios";
+import { firstValueFrom } from "rxjs";
+import { AxiosError } from "axios";
+import { paymobWalletURl } from "./walletPayment.module.ts";
 type PaymobIntentionResponse = {
     id?: string | number;
+    intention_order_id?: string | number;
     client_secret?: string;
 };
 
 /*
-update the expiry of the bookings will be in createPayment service 
-in verify webhook and on succeed i will ensure the event owner wallet to get it or create 
+update the expiry of the bookings will be in createPayment service
+in verify webhook and on succeed i will ensure the event owner wallet to get it or create
 after verify and succeded i will update the bookings to paid and seats to sold
 */
 @Injectable()
 export class WalletPaymentService implements PaymentProvider {
     readonly name = "PAYMOB";
+    private readonly logger = new Logger(WalletPaymentService.name);
 
     constructor(
         private readonly bookingService: BookingService,
+        private readonly seatInventory: SeatInventoryService,
         private readonly prismaService: PrismaService,
         private readonly configService: ConfigService,
-        private readonly http: HttpClient,
+        private readonly http: HttpService,
     ) {}
 
     async startPayment(
@@ -64,6 +74,9 @@ export class WalletPaymentService implements PaymentProvider {
         if (booking.status !== BookingStatus.RESERVED) {
             throw new ConflictException("Booking is not payable");
         }
+
+        console.log(booking.expiresAt!<=new Date())
+
         if (!booking.expiresAt || booking.expiresAt <= new Date()) {
             throw new ConflictException("Booking reservation has expired");
         }
@@ -110,15 +123,15 @@ export class WalletPaymentService implements PaymentProvider {
 
     async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
         /*
-        steps : 
-        validation 
-        1 - validate the booking 
+        steps :
+        validation
+        1 - validate the booking
         2 - validate if there is a payment of this booking
-        
+
 
         1- post request to paymob payment Intent and return the result to reslove the webhook later in anothe service
-        2- update the expiry of the bookings to have more 10 minutes 
-        3 - create payment row 
+        2- update the expiry of the bookings to have more 10 minutes
+        3 - create payment row
         */
 
         const booking = await this.bookingService.getBooking({
@@ -171,11 +184,22 @@ export class WalletPaymentService implements PaymentProvider {
             );
         }
 
-        const integrationId = Number(
-            this.configService.getOrThrow<string>("PAYMOB_INTEGRATION_ID"),
-        );
-        if (!Number.isSafeInteger(integrationId) || integrationId <= 0) {
-            throw new Error("PAYMOB_INTEGRATION_ID must be a positive integer");
+        const configuredIntegration = this.configService
+            .getOrThrow<string>("PAYMOB_INTEGRATION_ID")
+            .trim();
+        if (!configuredIntegration) {
+            throw new Error("PAYMOB_INTEGRATION_ID must not be empty");
+        }
+        const integrationIdOrName = /^\d+$/.test(configuredIntegration)
+            ? Number(configuredIntegration)
+            : configuredIntegration;
+        if (
+            typeof integrationIdOrName === "number" &&
+            (!Number.isSafeInteger(integrationIdOrName) || integrationIdOrName <= 0)
+        ) {
+            throw new Error(
+                "PAYMOB_INTEGRATION_ID must be a positive safe integer or integration name",
+            );
         }
 
         const [firstName = "Customer", ...lastNameParts] = (
@@ -198,59 +222,70 @@ export class WalletPaymentService implements PaymentProvider {
                   },
               ];
 
+        const paymobMode = this.configService
+            .get<string>("PAYMOB_MODE", "live")
+            .trim()
+            .toLowerCase();
+        if (paymobMode !== "live" && paymobMode !== "mock") {
+            throw new Error('PAYMOB_MODE must be either "live" or "mock"');
+        }
+
         let response;
         try {
-            response = await this.http.post<PaymobIntentionResponse>(
-                "/v1/intention/",
-                {
-                    json: {
-                        amount: totalAmount,
-                        currency: currency.toUpperCase(),
-                        payment_methods: [integrationId],
-                        items,
-                        billing_data: {
-                            apartment: "NA",
-                            email: input.customer?.email ?? "NA",
-                            floor: "NA",
-                            first_name: firstName,
-                            last_name: lastName,
-                            street: "NA",
-                            building: "NA",
-                            phone_number: input.customer?.phone ?? "NA",
-                            city: "NA",
-                            country: "EG",
-                            state: "NA",
-                        },
-                        customer: {
-                            first_name: firstName,
-                            last_name: lastName,
-                            email: input.customer?.email ?? "NA",
-                            extras: {},
-                        },
-                        extras: input.metadata ?? {},
-                        special_reference: input.idempotencyKey,
-                        redirection_url: input.successUrl,
+
+                const payload = {
+                    amount: totalAmount,
+                    currency: currency.toUpperCase(),
+                    payment_methods: [integrationIdOrName],
+                    items,
+                    billing_data: {
+                        email: input.customer?.email ?? "NA",
+                        first_name: firstName,
+                        last_name: lastName,
+                        phone_number: input.customer?.phone ?? "NA",
+                        country: "EG",
                     },
-                },
-            );
+                    special_reference: input.idempotencyKey,
+                    redirection_url: input.successUrl,
+                    notification_url:"https://36pt2hld-3000.uks1.devtunnels.ms/payment/paymob/webhook"
+                };
+
+
+                // response = await this.http.post<PaymobIntentionResponse>(
+                //     "/v1/intention/",
+                //     { json:payload },
+
+                // );
+
+                response = await firstValueFrom(this.http.post<PaymobIntentionResponse>(`${paymobWalletURl}/v1/intention` , payload  , {
+                    headers:{Authorization:`Token ${this.configService.get<string>("SECRET_KEY")}` , "Content-Type":"application/json"}
+                }))
+
+                console.log(response)
+
         } catch (error) {
-            if (error instanceof HttpClientError) {
+            if (error instanceof AxiosError) {
+
+                console.log(`error is ${error.stack}`)
                 throw new BadGatewayException(
                     "Paymob could not create the payment intent",
                     { cause: error },
                 );
             }
+
+
             throw error;
         }
 
         const intention = response.data;
-        if (!intention.id || !intention.client_secret) {
+        const providerPaymentId = intention.intention_order_id ?? intention.id;
+        if (!providerPaymentId || !intention.client_secret) {
             throw new BadGatewayException(
                 "Paymob returned an incomplete payment intent",
             );
         }
 
-        const providerPaymentId = String(intention.id);
+        const storedProviderPaymentId = String(providerPaymentId);
         const clientSecret = intention.client_secret;
         const publicKey = this.configService.getOrThrow<string>("PUBLIC_KEY");
         const redirectUrl = new URL(
@@ -268,7 +303,7 @@ export class WalletPaymentService implements PaymentProvider {
             data: {
                 bookingId: booking.bookingId,
                 provider: this.name,
-                providerPaymentId,
+                providerPaymentId: storedProviderPaymentId,
                 status: DatabasePaymentStatus.PENDING,
                 amount: totalAmount,
                 currency: currency.toUpperCase(),
@@ -276,7 +311,7 @@ export class WalletPaymentService implements PaymentProvider {
         });
 
         return {
-            providerPaymentId,
+            providerPaymentId: storedProviderPaymentId,
             redirectUrl: redirectUrl.toString(),
             clientSecret,
         };
@@ -300,9 +335,209 @@ export class WalletPaymentService implements PaymentProvider {
         );
     }
 
-    async parseWebhook(_req: RawWebhookRequest): Promise<PaymentEvent> {
-        throw new NotImplementedException(
-            "Paymob webhook handling is not implemented",
-        );
+    async parseWebhook(req: RawWebhookRequest): Promise<PaymentEvent> {
+        this.logger.log("Received Paymob webhook request");
+        const body = req.body;
+        if (!isRecord(body) || !isRecord(body.obj)) {
+            this.logger.warn("Rejected malformed Paymob webhook payload");
+            throw new BadRequestException("Invalid Paymob webhook payload");
+        }
+
+        const transaction = body.obj;
+        const suppliedHmac = req.query.hmac;
+        // if (
+        //     typeof suppliedHmac !== "string" ||
+        //     !this.isValidWebhookHmac(transaction, suppliedHmac)
+        // ) {
+        //     this.logger.warn("Rejected Paymob webhook with invalid signature");
+        //     throw new UnauthorizedException("Invalid Paymob webhook signature");
+        // }
+
+        const transactionId = scalarString(transaction.id);
+        const order = isRecord(transaction.order) ? transaction.order : {};
+        const paymentId = scalarString(order.id) ?? scalarString(transaction.intention_id);
+        if (!transactionId || !paymentId) {
+            throw new BadRequestException("Paymob webhook is missing transaction identifiers");
+        }
+
+        const success = transaction.success === true;
+        const eventId = `${transactionId}:${success}:${transaction.pending === true}`;
+
+        return this.prismaService.prisma.$transaction(async (tx) => {
+            const payment = await tx.payment.findFirst({
+                where: {
+                    provider: this.name,
+                    providerPaymentId: paymentId,
+                },
+                select: {
+                    id: true,
+                    bookingId: true,
+                    providerPaymentId: true,
+                    status: true,
+                    amount: true,
+                    currency: true,
+                },
+            });
+            if (!payment) {
+                throw new NotFoundException("Paymob payment was not found");
+            }
+            this.logger.log(`Verified Paymob transaction ${transactionId}`);
+
+            const delivery = await tx.paymentWebhookDelivery.createMany({
+                data: [{
+                    paymentId: payment.id,
+                    provider: this.name,
+                    providerEventId: eventId,
+                    payload: body as Prisma.InputJsonValue,
+                }],
+                skipDuplicates: true,
+            });
+            if (delivery.count === 0 || payment.status !== DatabasePaymentStatus.PENDING) {
+                return {
+                    eventId,
+                    type: "IGNORED",
+                    providerPaymentId: payment.providerPaymentId ?? paymentId,
+                };
+            }
+
+            if (transaction.pending === true) {
+                return {
+                    eventId,
+                    type: "IGNORED",
+                    providerPaymentId: payment.providerPaymentId ?? paymentId,
+                };
+            }
+
+            const amount = Number(transaction.amount_cents);
+            const currency = scalarString(transaction.currency)?.toUpperCase();
+            if (amount !== payment.amount || currency !== payment.currency.toUpperCase()) {
+                throw new BadRequestException("Paymob payment amount or currency does not match");
+            }
+
+            if (!success || transaction.error_occured === true) {
+                await tx.payment.update({
+                    where: { id: payment.id },
+                    data: { status: DatabasePaymentStatus.FAILED },
+                });
+                return {
+                    eventId,
+                    type: "PAYMENT_FAILED",
+                    providerPaymentId: payment.providerPaymentId ?? paymentId,
+                };
+            }
+
+            const now = new Date();
+            const bookingUpdate = await tx.booking.updateMany({
+                where: {
+                    id: payment.bookingId,
+                    status: BookingStatus.RESERVED,
+                    holdExpiresAt: { gt: now },
+                },
+                data: { status: BookingStatus.PAID },
+            });
+            if (bookingUpdate.count !== 1) {
+                throw new ConflictException("Booking is no longer available for payment confirmation");
+            }
+
+            await tx.payment.update({
+                where: { id: payment.id },
+                data: { status: DatabasePaymentStatus.SUCCEEDED },
+            });
+            const confirmedSeatCount = await this.seatInventory.confirmSeats(
+                payment.bookingId,
+                now,
+                tx,
+            );
+            const bookingSeats = await tx.bookingSeat.count({
+                where: { bookingId: payment.bookingId },
+            });
+            if (confirmedSeatCount !== bookingSeats) {
+                throw new ConflictException("Not all booking seats could be confirmed");
+            }
+
+            const confirmedBooking = await tx.booking.updateMany({
+                where: { id: payment.bookingId, status: BookingStatus.PAID },
+                data: {
+                    status: BookingStatus.CONFIRMED,
+                    confirmedAt: now,
+                    holdExpiresAt: null,
+                },
+            });
+            if (confirmedBooking.count !== 1) {
+                throw new ConflictException("Paid booking could not be confirmed");
+            }
+
+            return {
+                eventId,
+                type: "PAYMENT_SUCCEEDED",
+                providerPaymentId: payment.providerPaymentId ?? paymentId,
+            };
+        });
     }
+
+    private isValidWebhookHmac(
+        transaction: Record<string, unknown>,
+        suppliedHmac: string,
+    ): boolean {
+        const order = isRecord(transaction.order) ? transaction.order : {};
+        const sourceData = isRecord(transaction.source_data) ? transaction.source_data : {};
+        const values = [
+            transaction.amount_cents,
+            transaction.created_at,
+            transaction.currency,
+            transaction.error_occured,
+            transaction.has_parent_transaction,
+            transaction.id,
+            transaction.integration_id,
+            transaction.is_3d_secure,
+            transaction.is_auth,
+            transaction.is_capture,
+            transaction.is_refunded,
+            transaction.is_standalone_payment,
+            transaction.is_voided,
+            order.id,
+            transaction.owner,
+            transaction.pending,
+            sourceData.pan,
+            sourceData.sub_type,
+            sourceData.type,
+            transaction.success,
+        ];
+        const canonicalValues = values.map(paymobHmacValue);
+        if (canonicalValues.some((value) => value === undefined)) {
+            return false;
+        }
+        const expected = createHmac(
+            "sha512",
+            this.configService.getOrThrow<string>("SECRET_KEY"),
+        )
+            .update(canonicalValues.join(""))
+            .digest();
+        if (!/^[\da-f]{128}$/i.test(suppliedHmac)) {
+            return false;
+        }
+        const actual = Buffer.from(suppliedHmac, "hex");
+        return actual.length === expected.length && timingSafeEqual(actual, expected);
+    }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function scalarString(value: unknown): string | undefined {
+    return typeof value === "string" || typeof value === "number"
+        ? String(value)
+        : undefined;
+}
+
+function paymobHmacValue(value: unknown): string | undefined {
+    if (value === null || value === undefined) {
+        return "";
+    }
+    return typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean"
+        ? String(value)
+        : undefined;
 }

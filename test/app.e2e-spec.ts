@@ -479,6 +479,7 @@ describe('Application HTTP e2e', () => {
           json: expect.objectContaining({
             amount: 1300,
             currency: 'EGP',
+            payment_methods: [1],
             special_reference: `checkout:${bookingId}`,
           }),
         }),

@@ -77,7 +77,7 @@ export class EventsService {
           : {}),
       },
     });
-    await this.invalidatePublicCache();
+     await this.invalidatePublicCache();
     return event;
   }
 

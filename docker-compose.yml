@@ -6,9 +6,13 @@ services:
     ports:
       - "3000:3000"
     env_file: ./.env
-    volumes:
-      - .:/app
-      - /app/node_modules   # keep container's node_modules, not the host's
+    develop:
+     watch:
+      - action: sync
+        path: ./src
+        target: /app/src
+      - action: rebuild
+        path: package.json
     depends_on:
       db:
         condition: service_healthy
