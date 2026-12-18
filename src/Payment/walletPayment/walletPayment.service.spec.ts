@@ -6,26 +6,34 @@ import {
   BookingStatus,
   PaymentStatus,
   UserRole,
+  WalletTransactionStatus,
 } from '../../../generated/prisma/enums.ts';
 import { of } from 'rxjs';
 import { BookingService } from '../../Booking/booking.service.ts';
 import { SeatInventoryService } from '../../Seats/seat-inventory.service.ts';
 import { PrismaService } from '../../utils/prisma/prisma.service.ts';
+import { WalletService } from '../../Wallet/wallet.service.ts';
+import { WalletTransactionsService } from '../../WalletTransactions/wallet-transactions.service.ts';
 import { WalletPaymentService } from './walletPayment.service.ts';
 
 const webhookTransaction = {
   payment: {
     findFirst: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   paymentWebhookDelivery: {
     createMany: vi.fn(),
   },
   booking: {
+    findUnique: vi.fn(),
     updateMany: vi.fn(),
   },
   bookingSeat: {
     count: vi.fn(),
+  },
+  ticket: {
+    updateMany: vi.fn(),
   },
 };
 
@@ -52,8 +60,8 @@ const webhook = {
   },
 };
 
-function signedWebhookRequest() {
-  const obj = webhook.obj;
+function signedWebhookRequest(overrides: Partial<typeof webhook.obj> = {}) {
+  const obj = { ...webhook.obj, ...overrides };
   const hmacValues = [
     obj.amount_cents,
     obj.created_at,
@@ -79,7 +87,7 @@ function signedWebhookRequest() {
   const hmac = createHmac('sha512', 'test-secret-key')
     .update(hmacValues.join(''))
     .digest('hex');
-  return { body: webhook, query: { hmac } };
+  return { body: { obj }, query: { hmac } };
 }
 
 describe('WalletPaymentService load-test mock mode', () => {
@@ -103,7 +111,19 @@ describe('WalletPaymentService load-test mock mode', () => {
     },
   };
   const httpService = { post: vi.fn() };
-  const seatInventory = { confirmSeats: vi.fn() };
+  const seatInventory = {
+    confirmSeats: vi.fn(),
+    releaseSoldSeats: vi.fn(),
+  };
+  const walletService = {
+    createWallet: vi.fn(),
+    getWallet: vi.fn(),
+    updateBalance: vi.fn(),
+  };
+  const walletTransactionsService = {
+    createTransaction: vi.fn(),
+    updateTransactionStatus: vi.fn(),
+  };
   let nodeEnvironment = 'test';
   let paymobMode = 'mock';
   let service: WalletPaymentService;
@@ -139,16 +159,31 @@ describe('WalletPaymentService load-test mock mode', () => {
       providerPaymentId: '456',
       status: PaymentStatus.PENDING,
       amount: 1300,
+      refundedAmount: 0,
       currency: 'EGP',
     });
     webhookTransaction.paymentWebhookDelivery.createMany.mockResolvedValue({
       count: 1,
     });
     webhookTransaction.payment.update.mockResolvedValue({});
+    webhookTransaction.payment.updateMany.mockResolvedValue({ count: 1 });
+    webhookTransaction.booking.findUnique.mockResolvedValue({
+      userId: 'client-1',
+      status: BookingStatus.CONFIRMED,
+      event: { ownerId: 'owner-1' },
+    });
     webhookTransaction.booking.updateMany.mockResolvedValue({ count: 1 });
     webhookTransaction.bookingSeat.count.mockResolvedValue(2);
+    webhookTransaction.ticket.updateMany.mockResolvedValue({ count: 2 });
     seatInventory.confirmSeats.mockResolvedValue(2);
-
+    seatInventory.releaseSoldSeats.mockResolvedValue({ count: 2 });
+    walletService.createWallet.mockResolvedValue({ id: 'wallet-1' });
+    walletService.getWallet.mockResolvedValue({ id: 'wallet-1' });
+    walletService.updateBalance.mockResolvedValue({});
+    walletTransactionsService.createTransaction.mockResolvedValue({
+      id: 'wallet-transaction-1',
+    });
+    walletTransactionsService.updateTransactionStatus.mockResolvedValue({});
     const configService = {
       getOrThrow: vi.fn((key: string) => {
         if (key === 'PAYMOB_INTEGRATION_ID') return '12345';
@@ -172,6 +207,11 @@ describe('WalletPaymentService load-test mock mode', () => {
         { provide: PrismaService, useValue: prismaService },
         { provide: ConfigService, useValue: configService },
         { provide: HttpService, useValue: httpService },
+        { provide: WalletService, useValue: walletService },
+        {
+          provide: WalletTransactionsService,
+          useValue: walletTransactionsService,
+        },
       ],
     }).compile();
 
@@ -306,5 +346,177 @@ describe('WalletPaymentService load-test mock mode', () => {
     });
     expect(seatInventory.confirmSeats).toHaveBeenCalledOnce();
     expect(webhookTransaction.booking.updateMany).toHaveBeenCalledTimes(2);
+    expect(walletService.createWallet).toHaveBeenCalledWith(
+      'owner-1',
+      webhookTransaction,
+    );
+    expect(walletService.updateBalance).toHaveBeenCalledWith(
+      'wallet-1',
+      { availableBalanceDelta: 1300, pendingBalanceDelta: 0 },
+      webhookTransaction,
+    );
+    expect(walletTransactionsService.createTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        walletId: 'wallet-1',
+        clientId: 'client-1',
+        type: 'SALE',
+        amount: 1300,
+        bookingId: 'booking-1',
+        paymentId: 'payment-1',
+        provider: 'PAYMOB',
+        providerTransactionId: '9001',
+        idempotencyKey: 'paymob-payment:payment-1:sale',
+      }),
+      webhookTransaction,
+    );
+    expect(
+      walletTransactionsService.updateTransactionStatus,
+    ).toHaveBeenCalledWith(
+      'wallet-transaction-1',
+      WalletTransactionStatus.SUCCEEDED,
+      webhookTransaction,
+    );
   });
+
+  it('does not fund the organizer again for a duplicate webhook delivery', async () => {
+    webhookTransaction.paymentWebhookDelivery.createMany.mockResolvedValue({
+      count: 0,
+    });
+
+    const result = await service.parseWebhook(signedWebhookRequest());
+
+    expect(result.type).toBe('IGNORED');
+    expect(walletService.createWallet).not.toHaveBeenCalled();
+    expect(walletService.updateBalance).not.toHaveBeenCalled();
+    expect(walletTransactionsService.createTransaction).not.toHaveBeenCalled();
+  });
+
+  it('debits the wallet, records a refund, cancels the booking, and releases seats', async () => {
+    webhookTransaction.payment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      bookingId: 'booking-1',
+      providerPaymentId: '456',
+      status: PaymentStatus.SUCCEEDED,
+      amount: 1300,
+      refundedAmount: 0,
+      currency: 'EGP',
+    });
+    walletTransactionsService.createTransaction.mockResolvedValue({
+      id: 'refund-transaction-1',
+    });
+
+    const result = await service.parseWebhook(
+      signedWebhookRequest({ id: 9002, is_refunded: true }),
+    );
+
+    expect(result).toMatchObject({
+      type: 'REFUND_SUCCEEDED',
+      bookingId: 'booking-1',
+      amount: 1300,
+      currency: 'EGP',
+    });
+    expect(webhookTransaction.payment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'payment-1',
+        status: PaymentStatus.SUCCEEDED,
+        refundedAmount: 0,
+      },
+      data: {
+        refundedAmount: { increment: 1300 },
+        status: PaymentStatus.REFUNDED,
+        refundedAt: expect.any(Date),
+      },
+    });
+    expect(walletService.getWallet).toHaveBeenCalledWith(
+      'owner-1',
+      webhookTransaction,
+    );
+    expect(walletService.updateBalance).toHaveBeenCalledWith(
+      'wallet-1',
+      {
+        availableBalanceDelta: -1300,
+        pendingBalanceDelta: 0,
+        allowNegativeAvailableBalance: true,
+      },
+      webhookTransaction,
+    );
+    expect(walletTransactionsService.createTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        walletId: 'wallet-1',
+        clientId: 'client-1',
+        type: 'REFUND',
+        amount: 1300,
+        bookingId: 'booking-1',
+        paymentId: 'payment-1',
+        provider: 'PAYMOB',
+        providerTransactionId: '9002',
+      }),
+      webhookTransaction,
+    );
+    expect(webhookTransaction.booking.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'booking-1',
+        status: { in: [BookingStatus.PAID, BookingStatus.CONFIRMED] },
+      },
+      data: {
+        status: BookingStatus.CANCELLED,
+        cancelledAt: expect.any(Date),
+        cancellationReason: 'Payment fully refunded',
+        holdExpiresAt: null,
+      },
+    });
+    expect(seatInventory.releaseSoldSeats).toHaveBeenCalledWith(
+      'booking-1',
+      webhookTransaction,
+    );
+    expect(webhookTransaction.ticket.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: 'booking-1', status: 'ISSUED' },
+      data: { status: 'CANCELLED' },
+    });
+  });
+
+  it('keeps the booking confirmed until cumulative refunds cover the payment', async () => {
+    webhookTransaction.payment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      bookingId: 'booking-1',
+      providerPaymentId: '456',
+      status: PaymentStatus.SUCCEEDED,
+      amount: 1300,
+      refundedAmount: 0,
+      currency: 'EGP',
+    });
+
+    const result = await service.parseRefundWebhook(
+      signedWebhookRequest({
+        id: 9003,
+        is_refunded: true,
+        amount_cents: 400,
+      }),
+    );
+
+    expect(result).toMatchObject({
+      type: 'REFUND_SUCCEEDED',
+      amount: 400,
+    });
+    expect(webhookTransaction.payment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'payment-1',
+        status: PaymentStatus.SUCCEEDED,
+        refundedAmount: 0,
+      },
+      data: { refundedAmount: { increment: 400 } },
+    });
+    expect(walletService.updateBalance).toHaveBeenCalledWith(
+      'wallet-1',
+      {
+        availableBalanceDelta: -400,
+        pendingBalanceDelta: 0,
+        allowNegativeAvailableBalance: true,
+      },
+      webhookTransaction,
+    );
+    expect(webhookTransaction.booking.updateMany).not.toHaveBeenCalled();
+    expect(seatInventory.releaseSoldSeats).not.toHaveBeenCalled();
+  });
+
 });

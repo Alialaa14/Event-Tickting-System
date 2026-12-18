@@ -109,6 +109,28 @@ describe('WalletService', () => {
     expect(transactionClient.ownerWallet.updateMany).not.toHaveBeenCalled();
   });
 
+  it('allows refund adjustments to record a negative available balance', async () => {
+    const updatedWallet = { ...wallet, availableBalance: -100 };
+    transactionClient.ownerWallet.findUnique.mockResolvedValueOnce(wallet);
+    transactionClient.ownerWallet.findUniqueOrThrow.mockResolvedValue(
+      updatedWallet,
+    );
+
+    await expect(
+      service.updateBalance(
+        'wallet-1',
+        {
+          availableBalanceDelta: -600,
+          pendingBalanceDelta: 0,
+          allowNegativeAvailableBalance: true,
+        },
+        transactionClient as unknown as Prisma.TransactionClient,
+      ),
+    ).resolves.toEqual(updatedWallet);
+
+    expect(transactionClient.ownerWallet.updateMany).toHaveBeenCalledOnce();
+  });
+
   it('returns not found when an organizer has no wallet', async () => {
     transactionClient.ownerWallet.findUnique.mockResolvedValue(null);
 

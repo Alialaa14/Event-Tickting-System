@@ -19,9 +19,7 @@ type AuthenticatedRequest = Request & { user: UserPrincipal };
 
 @Controller()
 export class WalletPaymentController {
-  constructor(
-    private readonly walletPaymentService: WalletPaymentService,
-  ) {}
+  constructor(private readonly walletPaymentService: WalletPaymentService) {}
 
   @Post('bookings/:bookingId/checkout')
   @Roles(UserRole.CLIENT)
@@ -40,4 +38,5 @@ export class WalletPaymentController {
   ) {
     return this.walletPaymentService.parseWebhook({ body, query });
   }
+
 }

@@ -24,7 +24,9 @@ export class SeatInventoryService {
       );
     }
     if (heldUntil <= new Date()) {
-      throw new BadRequestException('Seat hold expiration must be in the future');
+      throw new BadRequestException(
+        'Seat hold expiration must be in the future',
+      );
     }
 
     return this.withTransaction(transaction, async (tx) => {
@@ -81,13 +83,36 @@ export class SeatInventoryService {
       : this.prismaService.prisma.seat.updateMany(args);
   }
 
+  releaseSoldSeats(
+    bookingId: string,
+    transaction?: Prisma.TransactionClient,
+  ): Promise<{ count: number }> {
+    const args = {
+      where: {
+        activeBookingId: bookingId,
+        status: SeatStatus.SOLD,
+      },
+      data: {
+        status: SeatStatus.AVAILABLE,
+        heldUntil: null,
+        activeBookingId: null,
+      },
+    };
+
+    return transaction
+      ? transaction.seat.updateMany(args)
+      : this.prismaService.prisma.seat.updateMany(args);
+  }
+
   async updateHeldSeatsExpiry(
     bookingId: string,
     heldUntil: Date,
     transaction?: Prisma.TransactionClient,
   ): Promise<number> {
     if (heldUntil <= new Date()) {
-      throw new BadRequestException('Seat hold expiration must be in the future');
+      throw new BadRequestException(
+        'Seat hold expiration must be in the future',
+      );
     }
 
     return this.withTransaction(transaction, async (tx) => {

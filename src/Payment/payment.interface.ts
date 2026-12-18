@@ -17,17 +17,17 @@ export type CreatePaymentInput = {
   providerOptions?: Record<string, unknown>;
 };
 export type CreatePaymentResult = {
-  providerPaymentId: string;      // intention / session / order id
-  redirectUrl?: string;           // hosted checkout
-  clientSecret?: string;          // embedded checkout
-  raw?: unknown;                  // optional, for logging only
+  providerPaymentId: string; // intention / session / order id
+  redirectUrl?: string; // hosted checkout
+  clientSecret?: string; // embedded checkout
+  raw?: unknown; // optional, for logging only
 };
 
 export type RefundInput = {
-  providerPaymentId: string;      // or the transaction id, see note below
-  amount?: number;                // omit = full refund
+  providerPaymentId: string; // or the transaction id, see note below
+  amount?: number; // omit = full refund
   reason?: string;
-  idempotencyKey: string;         // refund:{paymentId}
+  idempotencyKey: string; // refund:{paymentId}
 };
 
 export type RefundResult = {
@@ -35,7 +35,8 @@ export type RefundResult = {
   status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
 };
 
-export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
+export type PaymentStatus =
+  'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
 
 export type RawWebhookRequest = {
   body: unknown;
@@ -43,8 +44,13 @@ export type RawWebhookRequest = {
 };
 
 export type PaymentEvent = {
-  eventId: string;              
-  type: 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED' | 'REFUND_SUCCEEDED' | 'IGNORED';
+  eventId: string;
+  type:
+    | 'PAYMENT_SUCCEEDED'
+    | 'PAYMENT_FAILED'
+    | 'REFUND_SUCCEEDED'
+    | 'REFUND_FAILED'
+    | 'IGNORED';
   providerPaymentId?: string;
   bookingId?: string;
   amount?: number;
@@ -56,6 +62,6 @@ export interface PaymentProvider {
 
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult>;
   refund(input: RefundInput): Promise<RefundResult>;
-  getPaymentStatus(providerPaymentId: string): Promise<PaymentStatus>;
+  // getPaymentStatus(providerPaymentId: string): Promise<PaymentStatus>;
   parseWebhook(req: RawWebhookRequest): Promise<PaymentEvent>;
 }
