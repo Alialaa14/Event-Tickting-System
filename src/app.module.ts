@@ -12,6 +12,8 @@ import { IdempotencyModule } from './Idempotency/idempotency.module.ts';
 import { TokenModule } from './utils/Tokens/Token.module.ts';
 import { BookingModule } from './Booking/booking.module.ts';
 import { WalletPaymentModule } from './Payment/walletPayment/walletPayment.module.ts';
+import { WalletModule } from './Wallet/wallet.module.ts';
+import { WalletTransactionsModule } from './WalletTransactions/wallet-transactions.module.ts';
 
 @Module({
   imports: [
@@ -27,6 +29,8 @@ import { WalletPaymentModule } from './Payment/walletPayment/walletPayment.modul
     IdempotencyModule,
     BookingModule,
     WalletPaymentModule,
+    WalletModule,
+    WalletTransactionsModule,
   ],
   controllers: [],
   providers: [

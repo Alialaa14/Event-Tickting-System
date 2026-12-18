@@ -5,6 +5,7 @@ import { HttpService } from '@nestjs/axios';
 import {
   BookingStatus,
   PaymentStatus,
+  UserRole,
 } from '../../../generated/prisma/enums.ts';
 import { of } from 'rxjs';
 import { BookingService } from '../../Booking/booking.service.ts';
@@ -92,6 +93,9 @@ describe('WalletPaymentService load-test mock mode', () => {
         findFirst: vi.fn(),
         create: vi.fn(),
       },
+      user: {
+        findUnique: vi.fn(),
+      },
       $transaction: vi.fn(
         async (callback: (tx: typeof webhookTransaction) => Promise<unknown>) =>
           callback(webhookTransaction),
@@ -112,11 +116,23 @@ describe('WalletPaymentService load-test mock mode', () => {
       bookingId: 'booking-1',
       status: BookingStatus.RESERVED,
       expiresAt: new Date(Date.now() + 60_000),
-      seats: [{ currency: 'EGP', price: 1300 }],
+      seats: [
+        {
+          currency: 'EGP',
+          price: 1300,
+          section: 'A',
+          row: '1',
+          number: '2',
+        },
+      ],
     });
     bookingService.updateBookingExpiry.mockResolvedValue(undefined);
     prismaService.prisma.payment.findFirst.mockResolvedValue(null);
     prismaService.prisma.payment.create.mockResolvedValue({});
+    prismaService.prisma.user.findUnique.mockResolvedValue({
+      name: 'Taylor Example',
+      email: 'taylor@example.com',
+    });
     webhookTransaction.payment.findFirst.mockResolvedValue({
       id: 'payment-1',
       bookingId: 'booking-1',
@@ -138,6 +154,7 @@ describe('WalletPaymentService load-test mock mode', () => {
         if (key === 'PAYMOB_INTEGRATION_ID') return '12345';
         if (key === 'PUBLIC_KEY') return 'test-public-key';
         if (key === 'SECRET_KEY') return 'test-secret-key';
+        if (key === 'FRONTEND_URL') return 'https://tickets.example.com';
         throw new Error(`Unexpected config key: ${key}`);
       }),
       get: vi.fn((key: string, defaultValue?: string) => {
@@ -223,6 +240,49 @@ describe('WalletPaymentService load-test mock mode', () => {
           providerPaymentId: '678550558',
         }),
       }),
+    );
+  });
+
+  it('builds the checkout from booking currency, customer, and seat details', async () => {
+    paymobMode = 'live';
+    httpService.post.mockReturnValue(
+      of({
+        data: {
+          intention_order_id: 678550558,
+          client_secret: 'test-client-secret',
+        },
+      }),
+    );
+
+    await service.startPayment(
+      {
+        sub: 'user-1',
+        role: UserRole.CLIENT,
+      },
+      'booking-1',
+    );
+
+    expect(httpService.post).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        amount: 1300,
+        currency: 'EGP',
+        billing_data: expect.objectContaining({
+          email: 'taylor@example.com',
+          first_name: 'Taylor',
+          last_name: 'Example',
+        }),
+        redirection_url:
+          'https://tickets.example.com/bookings/booking-1/result',
+        items: [
+          expect.objectContaining({
+            name: 'A 1-2',
+            amount: 1300,
+            quantity: 1,
+          }),
+        ],
+      }),
+      expect.any(Object),
     );
   });
 

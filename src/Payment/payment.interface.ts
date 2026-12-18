@@ -56,7 +56,6 @@ export interface PaymentProvider {
 
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult>;
   refund(input: RefundInput): Promise<RefundResult>;
-  cancelPayment(providerPaymentId: string): Promise<void>;
   getPaymentStatus(providerPaymentId: string): Promise<PaymentStatus>;
   parseWebhook(req: RawWebhookRequest): Promise<PaymentEvent>;
 }

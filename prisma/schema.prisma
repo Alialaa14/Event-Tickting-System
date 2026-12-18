@@ -92,7 +92,7 @@ model User {
   oauthAccounts      OAuthAccount[]
   bookings           Booking[]
   ownedEvents        Event[]             @relation("EventOwner")
-  ownerWallets       OwnerWallet[]
+  ownerWallet        OwnerWallet?
   walletTransactions WalletTransaction[] @relation("WalletTransactionClient")
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
@@ -255,7 +255,8 @@ model Payment {
   id                 String                   @id @default(cuid())
   bookingId          String
   booking            Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
-  promentId  String?
+  provider           String
+  providerPaymentId  String?
   status             PaymentStatus            @default(PENDING)
   amount             Int
   currency           String
@@ -268,6 +269,7 @@ model Payment {
   updatedAt          DateTime                 @updatedAt
 
   @@index([bookingId, status])
+  @@unique([provider, providerPaymentId], map: "payments_provider_payment_id_key")
   @@map("payments")
 }
 
@@ -275,14 +277,13 @@ model OwnerWallet {
   id               String              @id @default(cuid())
   ownerId          String
   owner            User                @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  currency         String
   availableBalance Int                 @default(0)
   pendingBalance   Int                 @default(0)
   transactions     WalletTransaction[]
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
 
-  @@unique([ownerId, currency])
+  @@unique([ownerId])
   @@map("owner_wallets")
 }
 

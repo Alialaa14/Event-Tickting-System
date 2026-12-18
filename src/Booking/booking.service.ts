@@ -341,6 +341,7 @@ export class BookingService {
         }
 
         await this.seatInventory.releaseSeats(bookingId, tx);
+        // refund payment 
         const cancelledBooking = await tx.booking.findUnique({
           where: { id: bookingId },
           include: bookingWithSeatsInclude,
