@@ -9,7 +9,36 @@ import { TokenService } from '../src/utils/Tokens/Token.service.ts';
 import { REDIS_CLIENT, RedisModule } from '../src/utils/redis/redis.module.ts';
 
 
+function configureE2EDatabase(): void {
+  const databaseUrl = process.env.E2E_DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    throw new Error('E2E_DATABASE_URL must point to a dedicated test database');
+  }
 
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(databaseUrl);
+  } catch {
+    throw new Error('E2E_DATABASE_URL must be a valid PostgreSQL URL');
+  }
+
+  const databaseName = decodeURIComponent(
+    parsedUrl.pathname.split('/').filter(Boolean).pop() ?? '',
+  );
+  if (
+    (parsedUrl.protocol !== 'postgres:' &&
+      parsedUrl.protocol !== 'postgresql:') ||
+    !/(test|e2e)/i.test(databaseName)
+  ) {
+    throw new Error(
+      'E2E_DATABASE_URL must name a dedicated PostgreSQL database containing "test" or "e2e"',
+    );
+  }
+
+  process.env.DATABASE_URL = databaseUrl;
+}
+
+configureE2EDatabase();
 
 const paymobMode = process.env.E2E_PAYMOB_MODE?.trim().toLowerCase() ?? 'mock';
 if (paymobMode !== 'mock' && paymobMode !== 'sandbox') {
@@ -24,7 +53,6 @@ function requiredEnvironmentValue(name: string): string {
   return value;
 }
 
-process.env.DATABASE_URL ="postgresql://neondb_owner:npg_tyrQX4azOTN8@ep-snowy-wave-bekvnbsr-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
 process.env.JWT_SECRET = 'e2e-only-jwt-secret';
 process.env.ACCESS_TOKEN_SECRET = 'e2e-only-access-secret';
 process.env.REFRESH_TOKEN_SECRET = 'e2e-only-refresh-secret';
