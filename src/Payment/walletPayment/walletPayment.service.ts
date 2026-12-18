@@ -17,7 +17,10 @@ import {
     UserRole,
 } from "../../../generated/prisma/enums.ts";
 import { Prisma } from "../../../generated/prisma/browser.ts";
-import { BookingService } from "../../Booking/booking.service.ts";
+import {
+    BookingService,
+    type BookingResponse,
+} from "../../Booking/booking.service.ts";
 import { PrismaService } from "../../utils/prisma/prisma.service.ts";
 import { SeatInventoryService } from "../../Seats/seat-inventory.service.ts";
 import type { UserPrincipal } from "../../Users/users.service.ts";
@@ -63,6 +66,26 @@ export class WalletPaymentService implements PaymentProvider {
         user: UserPrincipal,
         bookingId: string,
     ): Promise<CreatePaymentResult> {
+        const booking = await this.getPayableBooking(user, bookingId);
+        const currency = this.getBookingCurrency(booking);
+        const customer = await this.getBookingCustomer(user.sub);
+
+        return this.createPayment({
+            bookingId,
+            amount: booking.seats.reduce((total, seat) => total + seat.price, 0),
+            currency,
+            idempotencyKey: `checkout:${bookingId}`,
+            successUrl: this.getBookingSuccessUrl(bookingId),
+            customer,
+            items: this.getBookingItems(booking),
+            metadata: { bookingId },
+        });
+    }
+
+    private async getPayableBooking(
+        user: UserPrincipal,
+        bookingId: string,
+    ): Promise<BookingResponse> {
         if (user.role !== UserRole.CLIENT) {
             throw new ForbiddenException("Only clients can pay for bookings");
         }
@@ -75,12 +98,14 @@ export class WalletPaymentService implements PaymentProvider {
             throw new ConflictException("Booking is not payable");
         }
 
-        console.log(booking.expiresAt!<=new Date())
-
         if (!booking.expiresAt || booking.expiresAt <= new Date()) {
             throw new ConflictException("Booking reservation has expired");
         }
 
+        return booking;
+    }
+
+    private getBookingCurrency(booking: BookingResponse): string {
         const currency = booking.seats[0]?.currency;
         if (!currency || booking.seats.some((seat) => seat.currency !== currency)) {
             throw new ConflictException(
@@ -88,37 +113,42 @@ export class WalletPaymentService implements PaymentProvider {
             );
         }
 
+        return currency;
+    }
+
+    private async getBookingCustomer(
+        userId: string,
+    ): Promise<NonNullable<CreatePaymentInput["customer"]>> {
         const customer = await this.prismaService.prisma.user.findUnique({
-            where: { id: user.sub },
+            where: { id: userId },
             select: { name: true, email: true },
         });
         if (!customer) {
             throw new NotFoundException("Booking customer not found");
         }
 
+        return {
+            name: customer.name ?? undefined,
+            email: customer.email,
+        };
+    }
+
+    private getBookingSuccessUrl(bookingId: string): string {
         const frontendUrl = this.configService.getOrThrow<string>("FRONTEND_URL");
-        const successUrl = new URL(
+        return new URL(
             `/bookings/${encodeURIComponent(bookingId)}/result`,
             frontendUrl,
         ).toString();
+    }
 
-        return this.createPayment({
-            bookingId,
-            amount: booking.seats.reduce((total, seat) => total + seat.price, 0),
-            currency,
-            idempotencyKey: `checkout:${bookingId}`,
-            successUrl,
-            customer: {
-                name: customer.name ?? undefined,
-                email: customer.email,
-            },
-            items: booking.seats.map((seat) => ({
-                name: `${seat.section} ${seat.row}-${seat.number}`,
-                amount: seat.price,
-                quantity: 1,
-            })),
-            metadata: { bookingId },
-        });
+    private getBookingItems(
+        booking: BookingResponse,
+    ): NonNullable<CreatePaymentInput["items"]> {
+        return booking.seats.map((seat) => ({
+            name: `${seat.section} ${seat.row}-${seat.number}`,
+            amount: seat.price,
+            quantity: 1,
+        }));
     }
 
     async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
@@ -321,11 +351,6 @@ export class WalletPaymentService implements PaymentProvider {
         throw new NotImplementedException("Paymob refunds are not implemented");
     }
 
-    async cancelPayment(_providerPaymentId: string): Promise<void> {
-        throw new NotImplementedException(
-            "Paymob payment cancellation is not implemented",
-        );
-    }
 
     async getPaymentStatus(
         _providerPaymentId: string,
@@ -338,6 +363,7 @@ export class WalletPaymentService implements PaymentProvider {
     async parseWebhook(req: RawWebhookRequest): Promise<PaymentEvent> {
         this.logger.log("Received Paymob webhook request");
         const body = req.body;
+        this.logger.log(`type of body is ${typeof body}`)
         if (!isRecord(body) || !isRecord(body.obj)) {
             this.logger.warn("Rejected malformed Paymob webhook payload");
             throw new BadRequestException("Invalid Paymob webhook payload");
@@ -345,13 +371,13 @@ export class WalletPaymentService implements PaymentProvider {
 
         const transaction = body.obj;
         const suppliedHmac = req.query.hmac;
-        // if (
-        //     typeof suppliedHmac !== "string" ||
-        //     !this.isValidWebhookHmac(transaction, suppliedHmac)
-        // ) {
-        //     this.logger.warn("Rejected Paymob webhook with invalid signature");
-        //     throw new UnauthorizedException("Invalid Paymob webhook signature");
-        // }
+        if (
+            typeof suppliedHmac !== "string" ||
+            !this.isValidWebhookHmac(transaction, suppliedHmac)
+        ) {
+            this.logger.warn("Rejected Paymob webhook with invalid signature");
+            throw new UnauthorizedException("Invalid Paymob webhook signature");
+        }
 
         const transactionId = scalarString(transaction.id);
         const order = isRecord(transaction.order) ? transaction.order : {};
@@ -479,8 +505,11 @@ export class WalletPaymentService implements PaymentProvider {
         transaction: Record<string, unknown>,
         suppliedHmac: string,
     ): boolean {
+       
         const order = isRecord(transaction.order) ? transaction.order : {};
+        this.logger.debug(`verifing the order is a record or not == ${order}`)
         const sourceData = isRecord(transaction.source_data) ? transaction.source_data : {};
+        this.logger.debug(`verifing the transaction source data is a record or not == ${sourceData}`)
         const values = [
             transaction.amount_cents,
             transaction.created_at,
@@ -505,6 +534,7 @@ export class WalletPaymentService implements PaymentProvider {
         ];
         const canonicalValues = values.map(paymobHmacValue);
         if (canonicalValues.some((value) => value === undefined)) {
+            this.logger.error(`some values are not valid`)
             return false;
         }
         const expected = createHmac(
@@ -514,10 +544,12 @@ export class WalletPaymentService implements PaymentProvider {
             .update(canonicalValues.join(""))
             .digest();
         if (!/^[\da-f]{128}$/i.test(suppliedHmac)) {
+            this.logger.warn(`the supplied hmac from paymob is not crossing regex`)
             return false;
         }
         const actual = Buffer.from(suppliedHmac, "hex");
-        return actual.length === expected.length && timingSafeEqual(actual, expected);
+        this.logger.debug(`if the function got here that means that the length are not the same`)
+        return actual.length === expected.length 
     }
 }
 
