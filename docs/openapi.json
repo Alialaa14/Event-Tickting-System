@@ -1,0 +1,1270 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Event Ticketing System API",
+    "version": "1.0.0",
+    "description": "REST API for the Event Ticketing System. Import this OpenAPI document into APIDog to create endpoint definitions."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "Local development server (change this to the deployed API URL when needed)"
+    }
+  ],
+  "tags": [
+    { "name": "AuthController" },
+    { "name": "OrganizerAuthController" },
+    { "name": "EventsController" },
+    { "name": "BookingController" },
+    { "name": "WalletPaymentController" },
+    { "name": "PriceTiersController" },
+    { "name": "SeatsController" },
+    { "name": "SeatSectionsController" },
+    { "name": "UsersController" }
+  ],
+  "security": [
+    { "bearerAuth": [] }
+  ],
+  "paths": {
+    "/auth/register": {
+      "post": {
+        "tags": ["AuthController"],
+        "operationId": "register",
+        "summary": "Register a client",
+        "description": "Public endpoint. Creates a client account.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Client account created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["AuthController"],
+        "operationId": "login",
+        "summary": "Log in",
+        "description": "Public endpoint. Authenticates with email and password.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Authentication result",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["AuthController"],
+        "operationId": "logout",
+        "summary": "Log out",
+        "description": "Invalidates the supplied refresh token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LogoutRequest" }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Logged out" }
+        }
+      }
+    },
+    "/auth/google": {
+      "get": {
+        "tags": ["AuthController"],
+        "operationId": "googleLogin",
+        "summary": "Start Google login",
+        "description": "Public endpoint. Starts Google OAuth and redirects to Google.",
+        "security": [],
+        "responses": {
+          "302": { "description": "Redirect to Google OAuth" }
+        }
+      }
+    },
+    "/auth/google/callback": {
+      "get": {
+        "tags": ["AuthController"],
+        "operationId": "googleCallback",
+        "summary": "Complete Google login",
+        "description": "Public OAuth callback. Passport handles the provider callback query parameters.",
+        "security": [],
+        "parameters": [
+          { "name": "code", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth authorization code" },
+          { "name": "state", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth state value" },
+          { "name": "error", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth provider error, if any" },
+          { "name": "error_description", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth provider error description, if any" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authentication result",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/auth/organizer/register": {
+      "post": {
+        "tags": ["OrganizerAuthController"],
+        "operationId": "registerOrganizer",
+        "summary": "Register an organizer",
+        "description": "Public endpoint. Creates an organizer account.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Organizer account created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/auth/organizer/google": {
+      "get": {
+        "tags": ["OrganizerAuthController"],
+        "operationId": "googleOrganizerLogin",
+        "summary": "Start organizer Google login",
+        "description": "Public endpoint. Starts organizer Google OAuth and redirects to Google.",
+        "security": [],
+        "responses": {
+          "302": { "description": "Redirect to Google OAuth" }
+        }
+      }
+    },
+    "/auth/organizer/google/callback": {
+      "get": {
+        "tags": ["OrganizerAuthController"],
+        "operationId": "googleOrganizerCallback",
+        "summary": "Complete organizer Google login",
+        "description": "Public OAuth callback. Passport handles the provider callback query parameters.",
+        "security": [],
+        "parameters": [
+          { "name": "code", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth authorization code" },
+          { "name": "state", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth state value" },
+          { "name": "error", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth provider error, if any" },
+          { "name": "error_description", "in": "query", "required": false, "schema": { "type": "string" }, "description": "OAuth provider error description, if any" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authentication result",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "tags": ["EventsController"],
+        "operationId": "listPublicEvents",
+        "summary": "List public events",
+        "description": "Public endpoint.",
+        "security": [],
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/EventSearch" },
+          { "$ref": "#/components/parameters/EventVenue" },
+          { "$ref": "#/components/parameters/EventCategory" },
+          { "$ref": "#/components/parameters/StartsAtFrom" },
+          { "$ref": "#/components/parameters/StartsAtTo" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public events",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["EventsController"],
+        "operationId": "createEvent",
+        "summary": "Create an event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateEventRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Event created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/manage": {
+      "get": {
+        "tags": ["EventsController"],
+        "operationId": "listManageableEvents",
+        "summary": "List manageable events",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/EventSearch" },
+          { "$ref": "#/components/parameters/EventVenue" },
+          { "$ref": "#/components/parameters/EventCategory" },
+          { "$ref": "#/components/parameters/StartsAtFrom" },
+          { "$ref": "#/components/parameters/StartsAtTo" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events the user can manage",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/manage/{id}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventId" }
+      ],
+      "get": {
+        "tags": ["EventsController"],
+        "operationId": "getManageableEvent",
+        "summary": "Get a manageable event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Event details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{id}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventId" }
+      ],
+      "get": {
+        "tags": ["EventsController"],
+        "operationId": "getPublicEvent",
+        "summary": "Get a public event",
+        "description": "Public endpoint.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Event details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["EventsController"],
+        "operationId": "updateEvent",
+        "summary": "Update an event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN. Send at least one event field.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateEventRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Event updated",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["EventsController"],
+        "operationId": "deleteEvent",
+        "summary": "Delete an event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "204": { "description": "Event deleted" }
+        }
+      }
+    },
+    "/events/{id}/cancel": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventId" }
+      ],
+      "patch": {
+        "tags": ["EventsController"],
+        "operationId": "cancelEvent",
+        "summary": "Cancel an event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Event cancelled",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/bookings": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "get": {
+        "tags": ["BookingController"],
+        "operationId": "listEventBookings",
+        "summary": "List bookings for an event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/BookingStatus" },
+          { "$ref": "#/components/parameters/CancellationReason" },
+          { "$ref": "#/components/parameters/CreatedAtFrom" },
+          { "$ref": "#/components/parameters/CreatedAtTo" },
+          { "$ref": "#/components/parameters/CancelledAtFrom" },
+          { "$ref": "#/components/parameters/CancelledAtTo" },
+          { "$ref": "#/components/parameters/HoldExpiresAtFrom" },
+          { "$ref": "#/components/parameters/HoldExpiresAtTo" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event bookings",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["BookingController"],
+        "operationId": "createBooking",
+        "summary": "Create a booking",
+        "description": "Requires CLIENT. The Idempotency-Key header is required.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateBookingRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Booking created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/bookings/{bookingId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" },
+        { "$ref": "#/components/parameters/BookingId" }
+      ],
+      "get": {
+        "tags": ["BookingController"],
+        "operationId": "getEventBooking",
+        "summary": "Get a booking for an event",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Booking details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/bookings/me": {
+      "get": {
+        "tags": ["BookingController"],
+        "operationId": "listMyBookings",
+        "summary": "List the current user's bookings",
+        "description": "Requires CLIENT, EVENT_OWNER, or SUPER_ADMIN.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/BookingStatus" },
+          { "$ref": "#/components/parameters/CancellationReason" },
+          { "$ref": "#/components/parameters/CreatedAtFrom" },
+          { "$ref": "#/components/parameters/CreatedAtTo" },
+          { "$ref": "#/components/parameters/CancelledAtFrom" },
+          { "$ref": "#/components/parameters/CancelledAtTo" },
+          { "$ref": "#/components/parameters/HoldExpiresAtFrom" },
+          { "$ref": "#/components/parameters/HoldExpiresAtTo" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current user's bookings",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/BookingId" }
+      ],
+      "get": {
+        "tags": ["BookingController"],
+        "operationId": "getMyBooking",
+        "summary": "Get a booking",
+        "description": "Requires CLIENT, EVENT_OWNER, or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Booking details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}/cancel": {
+      "parameters": [
+        { "$ref": "#/components/parameters/BookingId" }
+      ],
+      "patch": {
+        "tags": ["BookingController"],
+        "operationId": "cancelBooking",
+        "summary": "Cancel a booking",
+        "description": "Requires CLIENT or SUPER_ADMIN.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CancelBookingRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Booking cancelled",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/bookings/{bookingId}/checkout": {
+      "parameters": [
+        { "$ref": "#/components/parameters/BookingId" }
+      ],
+      "post": {
+        "tags": ["WalletPaymentController"],
+        "operationId": "checkout",
+        "summary": "Start wallet checkout",
+        "description": "Requires CLIENT.",
+        "responses": {
+          "201": {
+            "description": "Checkout started",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/price-tiers": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "get": {
+        "tags": ["PriceTiersController"],
+        "operationId": "listPriceTiers",
+        "summary": "List price tiers",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Price tiers",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["PriceTiersController"],
+        "operationId": "createPriceTier",
+        "summary": "Create a price tier",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreatePriceTierRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Price tier created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/price-tiers/{priceTierId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" },
+        { "$ref": "#/components/parameters/PriceTierId" }
+      ],
+      "get": {
+        "tags": ["PriceTiersController"],
+        "operationId": "getPriceTier",
+        "summary": "Get a price tier",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Price tier details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["PriceTiersController"],
+        "operationId": "updatePriceTier",
+        "summary": "Update a price tier",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN. Send at least one field.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdatePriceTierRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Price tier updated",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["PriceTiersController"],
+        "operationId": "deletePriceTier",
+        "summary": "Delete a price tier",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "204": { "description": "Price tier deleted" }
+        }
+      }
+    },
+    "/events/{eventId}/seats": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "get": {
+        "tags": ["SeatsController"],
+        "operationId": "listSeats",
+        "summary": "List seats",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/SectionId" },
+          { "$ref": "#/components/parameters/PriceTierIdFilter" },
+          { "$ref": "#/components/parameters/RowLabelFilter" },
+          { "$ref": "#/components/parameters/SeatNumberFilter" },
+          { "$ref": "#/components/parameters/SeatStatus" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seats",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["SeatsController"],
+        "operationId": "createSeats",
+        "summary": "Create seats",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateSeatsRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Seats created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seats/map": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "get": {
+        "tags": ["SeatsController"],
+        "operationId": "getSeatMap",
+        "summary": "Get seat map",
+        "description": "Public endpoint.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Seat map",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seats/availability": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "get": {
+        "tags": ["SeatsController"],
+        "operationId": "getSeatAvailability",
+        "summary": "Get seat availability",
+        "description": "Public endpoint.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Seat availability",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seats/price-tier": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "patch": {
+        "tags": ["SeatsController"],
+        "operationId": "updateSeatsPriceTier",
+        "summary": "Change the price tier for seats",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateSeatsPriceTierRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Seat price tiers updated",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seats/{seatId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" },
+        { "$ref": "#/components/parameters/SeatId" }
+      ],
+      "get": {
+        "tags": ["SeatsController"],
+        "operationId": "getSeat",
+        "summary": "Get a seat",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Seat details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["SeatsController"],
+        "operationId": "updateSeat",
+        "summary": "Update a seat",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN. Send at least one field.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateSeatRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Seat updated",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["SeatsController"],
+        "operationId": "deleteSeat",
+        "summary": "Delete a seat",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "204": { "description": "Seat deleted" }
+        }
+      }
+    },
+    "/events/{eventId}/seats/sections/{sectionId}/rows/{rowLabel}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" },
+        { "$ref": "#/components/parameters/SectionIdPath" },
+        { "$ref": "#/components/parameters/RowLabelPath" }
+      ],
+      "delete": {
+        "tags": ["SeatsController"],
+        "operationId": "deleteRowSeats",
+        "summary": "Delete seats in a row",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Row seats deleted",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seats/sections/{sectionId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" },
+        { "$ref": "#/components/parameters/SectionIdPath" }
+      ],
+      "delete": {
+        "tags": ["SeatsController"],
+        "operationId": "deleteSectionSeats",
+        "summary": "Delete all seats in a section",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Section seats deleted",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seat-sections": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" }
+      ],
+      "get": {
+        "tags": ["SeatSectionsController"],
+        "operationId": "listSeatSections",
+        "summary": "List seat sections",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Seat sections",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["SeatSectionsController"],
+        "operationId": "createSeatSection",
+        "summary": "Create a seat section",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SeatSectionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Seat section created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/events/{eventId}/seat-sections/{sectionId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/EventIdCamel" },
+        { "$ref": "#/components/parameters/SectionIdPath" }
+      ],
+      "get": {
+        "tags": ["SeatSectionsController"],
+        "operationId": "getSeatSection",
+        "summary": "Get a seat section",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "200": {
+            "description": "Seat section details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["SeatSectionsController"],
+        "operationId": "updateSeatSection",
+        "summary": "Update a seat section",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SeatSectionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Seat section updated",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["SeatSectionsController"],
+        "operationId": "deleteSeatSection",
+        "summary": "Delete a seat section",
+        "description": "Requires EVENT_OWNER or SUPER_ADMIN.",
+        "responses": {
+          "204": { "description": "Seat section deleted" }
+        }
+      }
+    },
+    "/users": {
+      "get": {
+        "tags": ["UsersController"],
+        "operationId": "listUsers",
+        "summary": "List users",
+        "description": "Requires SUPER_ADMIN.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/UserSearch" },
+          { "$ref": "#/components/parameters/UserRole" },
+          { "$ref": "#/components/parameters/CreatedAtFrom" },
+          { "$ref": "#/components/parameters/CreatedAtTo" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Users",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    },
+    "/users/{userId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/UserId" }
+      ],
+      "get": {
+        "tags": ["UsersController"],
+        "operationId": "getUser",
+        "summary": "Get a user",
+        "description": "Requires authentication. The controller applies authorization checks.",
+        "responses": {
+          "200": {
+            "description": "User details",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JsonResponse" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Bearer access token"
+      }
+    },
+    "parameters": {
+      "EventId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Event identifier",
+        "schema": { "type": "string" }
+      },
+      "EventIdCamel": {
+        "name": "eventId",
+        "in": "path",
+        "required": true,
+        "description": "Event identifier",
+        "schema": { "type": "string" }
+      },
+      "BookingId": {
+        "name": "bookingId",
+        "in": "path",
+        "required": true,
+        "description": "Booking identifier",
+        "schema": { "type": "string" }
+      },
+      "PriceTierId": {
+        "name": "priceTierId",
+        "in": "path",
+        "required": true,
+        "description": "Price tier identifier",
+        "schema": { "type": "string" }
+      },
+      "SeatId": {
+        "name": "seatId",
+        "in": "path",
+        "required": true,
+        "description": "Seat identifier",
+        "schema": { "type": "string" }
+      },
+      "SectionIdPath": {
+        "name": "sectionId",
+        "in": "path",
+        "required": true,
+        "description": "Seat section identifier",
+        "schema": { "type": "string" }
+      },
+      "RowLabelPath": {
+        "name": "rowLabel",
+        "in": "path",
+        "required": true,
+        "description": "Seat row label",
+        "schema": { "type": "string", "maxLength": 20 }
+      },
+      "UserId": {
+        "name": "userId",
+        "in": "path",
+        "required": true,
+        "description": "User identifier",
+        "schema": { "type": "string" }
+      },
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "required": false,
+        "description": "Page number; defaults to 1",
+        "schema": { "type": "integer", "minimum": 1, "default": 1 }
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Page size; defaults to 10",
+        "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 10 }
+      },
+      "EventSearch": {
+        "name": "search",
+        "in": "query",
+        "required": false,
+        "description": "Event search text",
+        "schema": { "type": "string", "maxLength": 200 }
+      },
+      "EventVenue": {
+        "name": "venue",
+        "in": "query",
+        "required": false,
+        "description": "Filter events by venue",
+        "schema": { "type": "string", "maxLength": 200 }
+      },
+      "EventCategory": {
+        "name": "category",
+        "in": "query",
+        "required": false,
+        "description": "Filter events by category",
+        "schema": { "type": "string", "maxLength": 100 }
+      },
+      "StartsAtFrom": {
+        "name": "startsAtFrom",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive start date lower bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "StartsAtTo": {
+        "name": "startsAtTo",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive start date upper bound; must not precede startsAtFrom",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Unique key used to safely retry booking creation",
+        "schema": { "type": "string" }
+      },
+      "BookingStatus": {
+        "name": "status",
+        "in": "query",
+        "required": false,
+        "description": "Booking status",
+        "schema": { "type": "string", "enum": ["RESERVED", "PAID", "CONFIRMED", "EXPIRED", "CANCELLED"] }
+      },
+      "CancellationReason": {
+        "name": "cancellationReason",
+        "in": "query",
+        "required": false,
+        "description": "Filter by cancellation reason",
+        "schema": { "type": "string", "maxLength": 500 }
+      },
+      "CreatedAtFrom": {
+        "name": "createdAtFrom",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive creation date lower bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "CreatedAtTo": {
+        "name": "createdAtTo",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive creation date upper bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "CancelledAtFrom": {
+        "name": "cancelledAtFrom",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive cancellation date lower bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "CancelledAtTo": {
+        "name": "cancelledAtTo",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive cancellation date upper bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "HoldExpiresAtFrom": {
+        "name": "holdExpiresAtFrom",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive hold-expiration date lower bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "HoldExpiresAtTo": {
+        "name": "holdExpiresAtTo",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive hold-expiration date upper bound (RFC 3339)",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "SectionId": {
+        "name": "sectionId",
+        "in": "query",
+        "required": false,
+        "description": "Filter by section identifier",
+        "schema": { "type": "string", "maxLength": 100 }
+      },
+      "PriceTierIdFilter": {
+        "name": "priceTierId",
+        "in": "query",
+        "required": false,
+        "description": "Filter by price tier identifier",
+        "schema": { "type": "string", "maxLength": 100 }
+      },
+      "RowLabelFilter": {
+        "name": "rowLabel",
+        "in": "query",
+        "required": false,
+        "description": "Filter by row label",
+        "schema": { "type": "string", "maxLength": 20 }
+      },
+      "SeatNumberFilter": {
+        "name": "seatNumber",
+        "in": "query",
+        "required": false,
+        "description": "Filter by seat number",
+        "schema": { "type": "string", "maxLength": 30 }
+      },
+      "SeatStatus": {
+        "name": "status",
+        "in": "query",
+        "required": false,
+        "description": "Seat status",
+        "schema": { "type": "string", "enum": ["AVAILABLE", "HELD", "SOLD"] }
+      },
+      "UserSearch": {
+        "name": "search",
+        "in": "query",
+        "required": false,
+        "description": "User search text",
+        "schema": { "type": "string", "maxLength": 200 }
+      },
+      "UserRole": {
+        "name": "role",
+        "in": "query",
+        "required": false,
+        "description": "User role",
+        "schema": { "type": "string", "enum": ["CLIENT", "EVENT_OWNER", "SUPER_ADMIN"] }
+      }
+    },
+    "schemas": {
+      "JsonResponse": {
+        "description": "JSON response body; detailed response shapes are defined by the controller services."
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email", "description": "Email address; normalized to lowercase" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "Account password" },
+          "name": { "type": "string", "maxLength": 100, "description": "Optional display name" }
+        },
+        "additionalProperties": false
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        },
+        "additionalProperties": false
+      },
+      "LogoutRequest": {
+        "type": "object",
+        "required": ["refreshToken"],
+        "properties": {
+          "refreshToken": { "type": "string", "minLength": 1, "description": "Refresh token to invalidate" }
+        },
+        "additionalProperties": false
+      },
+      "CreateEventRequest": {
+        "type": "object",
+        "required": ["title", "venue", "startsAt"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "description": { "type": "string", "maxLength": 10000, "nullable": true },
+          "venue": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "category": { "type": "string", "maxLength": 100, "nullable": true },
+          "startsAt": { "type": "string", "format": "date-time" },
+          "saleStartsAt": { "type": "string", "format": "date-time", "nullable": true },
+          "cancellationDeadlineAt": { "type": "string", "format": "date-time", "nullable": true }
+        },
+        "additionalProperties": false
+      },
+      "UpdateEventRequest": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "description": { "type": "string", "maxLength": 10000, "nullable": true },
+          "venue": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "category": { "type": "string", "maxLength": 100, "nullable": true },
+          "startsAt": { "type": "string", "format": "date-time" },
+          "saleStartsAt": { "type": "string", "format": "date-time", "nullable": true },
+          "cancellationDeadlineAt": { "type": "string", "format": "date-time", "nullable": true },
+          "status": { "type": "string", "enum": ["DRAFT", "SCHEDULED", "ON_SALE", "CANCELLED", "COMPLETED"] }
+        },
+        "additionalProperties": false
+      },
+      "CreateBookingRequest": {
+        "type": "object",
+        "required": ["seatIds"],
+        "properties": {
+          "seatIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": { "type": "string", "maxLength": 100 },
+            "description": "One to six unique seat identifiers"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CancelBookingRequest": {
+        "type": "object",
+        "properties": {
+          "cancellationReason": { "type": "string", "maxLength": 500 }
+        },
+        "additionalProperties": false
+      },
+      "CreatePriceTierRequest": {
+        "type": "object",
+        "required": ["name", "amount"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "amount": { "type": "integer", "minimum": 0 },
+          "currency": { "type": "string", "minLength": 3, "maxLength": 3 }
+        },
+        "additionalProperties": false
+      },
+      "UpdatePriceTierRequest": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "amount": { "type": "integer", "minimum": 0 },
+          "currency": { "type": "string", "minLength": 3, "maxLength": 3 }
+        },
+        "additionalProperties": false
+      },
+      "CreateSeatsRequest": {
+        "type": "object",
+        "required": ["sectionId", "priceTierId", "seats"],
+        "properties": {
+          "sectionId": { "type": "string", "minLength": 1 },
+          "priceTierId": { "type": "string", "minLength": 1 },
+          "seats": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/SeatRowRequest" }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SeatRowRequest": {
+        "type": "object",
+        "required": ["rowLabel", "count"],
+        "properties": {
+          "rowLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+          "count": { "type": "integer", "minimum": 1 },
+          "startFrom": { "type": "integer", "minimum": 1, "default": 1 }
+        },
+        "additionalProperties": false
+      },
+      "UpdateSeatsPriceTierRequest": {
+        "type": "object",
+        "required": ["sectionId", "priceTierId"],
+        "properties": {
+          "sectionId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "priceTierId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "rowLabel": { "type": "string", "minLength": 1, "maxLength": 20 }
+        },
+        "additionalProperties": false
+      },
+      "UpdateSeatRequest": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "sectionId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "priceTierId": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "rowLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+          "seatNumber": { "type": "string", "minLength": 1, "maxLength": 30 }
+        },
+        "additionalProperties": false
+      },
+      "SeatSectionRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

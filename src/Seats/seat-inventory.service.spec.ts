@@ -119,7 +119,6 @@ describe('SeatInventoryService', () => {
       data: {
         status: SeatStatus.SOLD,
         heldUntil: null,
-        activeBookingId: null,
       },
     });
   });

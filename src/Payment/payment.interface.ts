@@ -38,9 +38,8 @@ export type RefundResult = {
 export type PaymentStatus = 'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
 
 export type RawWebhookRequest = {
-  rawBody: Buffer;
-  headers: Record<string, string | string[] | undefined>;
-  query: Record<string, string>;   // Paymob puts its HMAC here
+  body: unknown;
+  query: Record<string, string | string[] | undefined>;
 };
 
 export type PaymentEvent = {

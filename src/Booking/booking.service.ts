@@ -112,29 +112,35 @@ export class BookingService {
      send Notification 
     */
     async createBooking(User:UserPrincipal , eventId:string , seats:string[] , idempotency:string){
-            let existing: IdempotencyRecord | undefined;
-            try {
-              existing = await this.idemPotencyService.findByRequest(
-                SCOPE,
-                User.sub,
-                eventId,
-                seats,
-              );
-            } catch (error) {
-              if (!(error instanceof NotFoundException)) throw error;
-            }
+            // let existing: IdempotencyRecord | undefined;
+            console.log("hhe")
+            // try {
+            //   existing = await this.idemPotencyService.findByRequest(
+            //     SCOPE,
+            //     User.sub,
+            //     eventId,
+            //     seats,
+            //   );
+            //   console.log("here")
+            // } catch (error) {
+            //   if (!(error instanceof NotFoundException)) throw error;
+            // }
 
-            if (existing) {
-              return this.getBooking({ idempotencyKey: existing.key });
-            }
+            // if (existing) {
+            //   return this.getBooking({ idempotencyKey: existing.key });
+            // }
 
         try {
+          console.log("01")
             await this.assertUserOrThrow(User.sub , User)
+            console.log("02")
             await this.seatService.assertEvent(eventId)
+            console.log("0")
             const heldSeats = await this.seatService.getSeatsByIds(
                  eventId,
                  seats,
                )
+               console.log("1")
             // in transaction the following procces will go inside it 
             /**
              hold the seats and insert active booking Id and update status
@@ -142,7 +148,7 @@ export class BookingService {
              create BookingSeat
              create idempotency row 
              */
-            return this.prismaService.prisma.$transaction(async (tx)=>{
+            return await this.prismaService.prisma.$transaction(async (tx)=>{
                 const holdExpiresAt = new Date(Date.now()+holdExpiryTime)
                 // Create Booking Record 
                const booking = await this.createBookingRecord({
@@ -152,6 +158,8 @@ export class BookingService {
                 holdExpiresAt , 
                 status:BookingStatus.RESERVED
               }, tx)
+
+              console.log("2")
 
              
               
@@ -163,6 +171,7 @@ export class BookingService {
                  tx,
                )
 
+               console.log("3")
                // Create BookSeats
              
                await this.bookingSeatsService.createMany(
@@ -174,7 +183,7 @@ export class BookingService {
                  })),
                  tx,
                )
-
+        console.log("4")
                // Create Idem Record
                await this.idemPotencyService.createRecord({
                 userId:User.sub , 
@@ -187,7 +196,7 @@ export class BookingService {
                 response: this.toResponse(booking) , 
                 expiresAt:holdExpiresAt
                }, tx)
-               
+               console.log("i am here")
                return {
                 data:this.toResponse(booking) ,
                 totalAmount : heldSeats.reduce((acc , s)=>s.priceTier.amount + acc , 0) , 
@@ -199,6 +208,7 @@ export class BookingService {
 
         }
         catch(error){
+          console.log(error)
             throw error
         }
         
