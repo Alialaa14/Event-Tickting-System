@@ -11,11 +11,13 @@ import { PrismaService } from '../utils/prisma/prisma.service.ts';
 export type WalletBalanceAdjustment = {
   availableBalanceDelta: number;
   pendingBalanceDelta: number;
+  allowNegativeAvailableBalance?: boolean;
 };
 
 type WalletClient = Pick<Prisma.TransactionClient, 'ownerWallet'>;
 
 const MAX_BALANCE = 2_147_483_647;
+const MIN_BALANCE = -2_147_483_648;
 
 @Injectable()
 export class WalletService {
@@ -135,7 +137,8 @@ export class WalletService {
     const pendingBalance =
       wallet.pendingBalance + adjustment.pendingBalanceDelta;
     if (
-      availableBalance < 0 ||
+      availableBalance <
+        (adjustment.allowNegativeAvailableBalance ? MIN_BALANCE : 0) ||
       pendingBalance < 0 ||
       availableBalance > MAX_BALANCE ||
       pendingBalance > MAX_BALANCE

@@ -25,9 +25,8 @@ describe('SeatInventoryService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     prismaService.prisma.$transaction.mockImplementation(
-      async (
-        callback: (tx: typeof transaction) => unknown,
-      ) => callback(transaction),
+      async (callback: (tx: typeof transaction) => unknown) =>
+        callback(transaction),
     );
     transaction.booking.findFirst.mockResolvedValue({
       id: 'booking-1',
@@ -95,11 +94,7 @@ describe('SeatInventoryService', () => {
     transaction.booking.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.holdSeats(
-        'booking-1',
-        ['seat-1'],
-        new Date(Date.now() + 60_000),
-      ),
+      service.holdSeats('booking-1', ['seat-1'], new Date(Date.now() + 60_000)),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(transaction.seat.updateMany).not.toHaveBeenCalled();
   });
@@ -133,6 +128,27 @@ describe('SeatInventoryService', () => {
       where: {
         activeBookingId: 'booking-1',
         status: SeatStatus.HELD,
+      },
+      data: {
+        status: SeatStatus.AVAILABLE,
+        heldUntil: null,
+        activeBookingId: null,
+      },
+    });
+  });
+
+  it('releases sold seats for a refunded booking', async () => {
+    const tx = transaction as unknown as Prisma.TransactionClient;
+    transaction.seat.updateMany.mockResolvedValue({ count: 2 });
+
+    await expect(service.releaseSoldSeats('booking-1', tx)).resolves.toEqual({
+      count: 2,
+    });
+    expect(prismaService.prisma.$transaction).not.toHaveBeenCalled();
+    expect(transaction.seat.updateMany).toHaveBeenCalledWith({
+      where: {
+        activeBookingId: 'booking-1',
+        status: SeatStatus.SOLD,
       },
       data: {
         status: SeatStatus.AVAILABLE,

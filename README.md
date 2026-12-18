@@ -92,6 +92,10 @@ this route, and the app validates its HMAC using `SECRET_KEY` before updating
 the payment and booking. The app does not make an outbound request to the
 callback URL.
 
+The app handles incoming Paymob refund webhooks on this route. Refunds must be
+initiated through Paymob; after Paymob sends a successful refund webhook, the
+app updates the payment, organizer wallet, booking, seats, and tickets.
+
 ## Local load testing
 
 The k6 scenario exercises public event listing/details, seat maps and
