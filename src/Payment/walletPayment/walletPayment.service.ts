@@ -14,7 +14,6 @@ import { ConfigService } from "@nestjs/config";
 import {
     BookingStatus,
     PaymentStatus as DatabasePaymentStatus,
-    TicketStatus,
     UserRole,
     WalletTransactionStatus,
 } from "../../../generated/prisma/enums.ts";
@@ -24,6 +23,7 @@ import { PrismaService } from "../../utils/prisma/prisma.service.ts";
 import { SeatInventoryService } from "../../Seats/seat-inventory.service.ts";
 import { WalletService } from "../../Wallet/wallet.service.ts";
 import { WalletTransactionsService } from "../../WalletTransactions/wallet-transactions.service.ts";
+import { TicketService } from "../../Ticket/ticket.services.ts";
 import type { UserPrincipal } from "../../Users/users.service.ts";
 import type {
     CreatePaymentInput,
@@ -75,6 +75,7 @@ export class WalletPaymentService implements PaymentProvider {
         private readonly http: HttpService,
         private readonly wallet: WalletService,
         private readonly walletTransactions: WalletTransactionsService,
+        private readonly ticketService: TicketService,
     ) {}
 
     async startPayment(
@@ -746,6 +747,11 @@ export class WalletPaymentService implements PaymentProvider {
                 );
             }
 
+            await this.ticketService.createTicketsForBooking(
+                payment.bookingId,
+                tx,
+            );
+
             const eventOwner = await this.getPaymentEventOwner(
                 payment.bookingId,
                 tx,
@@ -1088,13 +1094,10 @@ export class WalletPaymentService implements PaymentProvider {
             );
         }
 
-        await transaction.ticket.updateMany({
-            where: {
-                bookingId,
-                status: TicketStatus.ISSUED,
-            },
-            data: { status: TicketStatus.CANCELLED },
-        });
+        await this.ticketService.cancelTicketsForBooking(
+            bookingId,
+            transaction,
+        );
     }
 
     private getPaymentEventOwner(
