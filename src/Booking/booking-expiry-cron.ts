@@ -1,23 +1,36 @@
-import {Cron , CronExpression} from "@nestjs/schedule"
-import { BookingService } from "./booking.service.ts"
+import { Logger } from "@nestjs/common";
+import { Cron, CronExpression } from "@nestjs/schedule";
+import { BookingService } from "./booking.service.ts";
+
 export class BookingExpiryService {
-    constructor(private readonly bookingService:BookingService){}
-@Cron(CronExpression.EVERY_MINUTE)
- async expiryStaleBookings (){
-    const staleBookings = await this.bookingService.getAllExpiredBooking()
-    if (staleBookings==null) return 
+  private readonly logger = new Logger(BookingExpiryService.name);
 
-    for (var i of staleBookings) {
-       try{
-        await this.bookingService.expireBooking(i.id)
-       }
-       catch(error){
-        throw error
-        //todo : i will handle exception later
-       }
+  constructor(private readonly bookingService: BookingService) {}
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async expiryStaleBookings(): Promise<void> {
+    let staleBookings: { id: string }[] | null;
+    try {
+      staleBookings = await this.bookingService.getAllExpiredBooking();
+    } catch (error) {
+      this.logger.error(
+        'Failed to find expired bookings',
+        error instanceof Error ? error.stack : String(error),
+      );
+      return;
     }
- }
 
+    if (!staleBookings?.length) return;
 
-
+    for (const booking of staleBookings) {
+      try {
+        await this.bookingService.expireBooking(booking.id);
+      } catch (error) {
+        this.logger.error(
+          `Failed to expire booking ${booking.id}`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
+  }
 }

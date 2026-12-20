@@ -1,15 +1,16 @@
 import { createHmac } from 'node:crypto';
+import { AxiosError } from 'axios';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { HttpService } from '@nestjs/axios';
+import { ServiceUnavailableException } from '@nestjs/common';
 import {
   BookingStatus,
   PaymentStatus,
   UserRole,
   WalletTransactionStatus,
 } from '../../../generated/prisma/enums.ts';
-import { of } from 'rxjs';
-import { BookingService } from '../../Booking/booking.service.ts';
+import { of, throwError } from 'rxjs';
 import { SeatInventoryService } from '../../Seats/seat-inventory.service.ts';
 import { PrismaService } from '../../utils/prisma/prisma.service.ts';
 import { WalletService } from '../../Wallet/wallet.service.ts';
@@ -27,6 +28,9 @@ const webhookTransaction = {
   },
   booking: {
     findUnique: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  seat: {
     updateMany: vi.fn(),
   },
   bookingSeat: {
@@ -91,12 +95,11 @@ function signedWebhookRequest(overrides: Partial<typeof webhook.obj> = {}) {
 }
 
 describe('WalletPaymentService load-test mock mode', () => {
-  const bookingService = {
-    getBooking: vi.fn(),
-    updateBookingExpiry: vi.fn(),
-  };
   const prismaService = {
     prisma: {
+      booking: {
+        findFirst: vi.fn(),
+      },
       payment: {
         findFirst: vi.fn(),
         create: vi.fn(),
@@ -114,6 +117,7 @@ describe('WalletPaymentService load-test mock mode', () => {
   const seatInventory = {
     confirmSeats: vi.fn(),
     releaseSoldSeats: vi.fn(),
+    updateHeldSeatsExpiry: vi.fn(),
   };
   const walletService = {
     createWallet: vi.fn(),
@@ -124,6 +128,7 @@ describe('WalletPaymentService load-test mock mode', () => {
     createTransaction: vi.fn(),
     updateTransactionStatus: vi.fn(),
   };
+  let bookingHoldExpiresAt = new Date();
   let nodeEnvironment = 'test';
   let paymobMode = 'mock';
   let service: WalletPaymentService;
@@ -132,21 +137,22 @@ describe('WalletPaymentService load-test mock mode', () => {
     vi.clearAllMocks();
     nodeEnvironment = 'test';
     paymobMode = 'mock';
-    bookingService.getBooking.mockResolvedValue({
-      bookingId: 'booking-1',
+    bookingHoldExpiresAt = new Date(Date.now() + 60_000);
+    prismaService.prisma.booking.findFirst.mockResolvedValue({
+      id: 'booking-1',
       status: BookingStatus.RESERVED,
-      expiresAt: new Date(Date.now() + 60_000),
-      seats: [
-        {
-          currency: 'EGP',
-          price: 1300,
-          section: 'A',
-          row: '1',
-          number: '2',
+      holdExpiresAt: bookingHoldExpiresAt,
+      bookingSeats: [{
+        seatId: 'seat-1',
+        unitAmount: 1300,
+        currency: 'EGP',
+        seat: {
+          rowLabel: '1',
+          seatNumber: '2',
+          section: { name: 'A' },
         },
-      ],
+      }],
     });
-    bookingService.updateBookingExpiry.mockResolvedValue(undefined);
     prismaService.prisma.payment.findFirst.mockResolvedValue(null);
     prismaService.prisma.payment.create.mockResolvedValue({});
     prismaService.prisma.user.findUnique.mockResolvedValue({
@@ -167,16 +173,59 @@ describe('WalletPaymentService load-test mock mode', () => {
     });
     webhookTransaction.payment.update.mockResolvedValue({});
     webhookTransaction.payment.updateMany.mockResolvedValue({ count: 1 });
-    webhookTransaction.booking.findUnique.mockResolvedValue({
-      userId: 'client-1',
-      status: BookingStatus.CONFIRMED,
-      event: { ownerId: 'owner-1' },
-    });
-    webhookTransaction.booking.updateMany.mockResolvedValue({ count: 1 });
+    webhookTransaction.booking.findUnique.mockImplementation(
+      async (args: {
+        select?: Record<string, unknown>;
+        include?: Record<string, unknown>;
+      }) => {
+        if (args.select && 'holdExpiresAt' in args.select) {
+          return {
+            id: 'booking-1',
+            status: BookingStatus.RESERVED,
+            holdExpiresAt: bookingHoldExpiresAt,
+            bookingSeats: [{ seatId: 'seat-1' }],
+          };
+        }
+
+        if (args.include) {
+          return {
+            id: 'booking-1',
+            status: BookingStatus.RESERVED,
+            holdExpiresAt: bookingHoldExpiresAt,
+            bookingSeats: [{
+              seatId: 'seat-1',
+              unitAmount: 1300,
+              currency: 'EGP',
+              seat: {
+                rowLabel: '1',
+                seatNumber: '2',
+                section: { name: 'A' },
+              },
+            }],
+          };
+        }
+
+        return {
+          userId: 'client-1',
+          status: BookingStatus.CONFIRMED,
+          event: { ownerId: 'owner-1' },
+        };
+      },
+    );
+    webhookTransaction.booking.updateMany.mockImplementation(
+      async (args: { data?: { holdExpiresAt?: Date } }) => {
+        if (args.data?.holdExpiresAt) {
+          bookingHoldExpiresAt = args.data.holdExpiresAt;
+        }
+        return { count: 1 };
+      },
+    );
+    webhookTransaction.seat.updateMany.mockResolvedValue({ count: 1 });
     webhookTransaction.bookingSeat.count.mockResolvedValue(2);
     webhookTransaction.ticket.updateMany.mockResolvedValue({ count: 2 });
     seatInventory.confirmSeats.mockResolvedValue(2);
     seatInventory.releaseSoldSeats.mockResolvedValue({ count: 2 });
+    seatInventory.updateHeldSeatsExpiry.mockResolvedValue(1);
     walletService.createWallet.mockResolvedValue({ id: 'wallet-1' });
     walletService.getWallet.mockResolvedValue({ id: 'wallet-1' });
     walletService.updateBalance.mockResolvedValue({});
@@ -202,7 +251,6 @@ describe('WalletPaymentService load-test mock mode', () => {
     const testingModule = await Test.createTestingModule({
       providers: [
         WalletPaymentService,
-        { provide: BookingService, useValue: bookingService },
         { provide: SeatInventoryService, useValue: seatInventory },
         { provide: PrismaService, useValue: prismaService },
         { provide: ConfigService, useValue: configService },
@@ -232,6 +280,66 @@ describe('WalletPaymentService load-test mock mode', () => {
     expect(result.clientSecret).toMatch(/^mock-/);
     expect(httpService.post).not.toHaveBeenCalled();
     expect(prismaService.prisma.payment.create).toHaveBeenCalledOnce();
+  });
+
+  it('submits refund requests to Paymob with authorization', async () => {
+    httpService.post.mockReturnValue(of({ status: 200 }));
+    const input = {
+      transaction_id: 'charge-1',
+      amount_cents: 1300,
+      reason: 'Changed plans',
+      idempotencyKey: 'refund:payment-1:1300',
+    };
+
+    await expect(service.refund(input)).resolves.toEqual({
+      status: 'PENDING',
+    });
+    expect(httpService.post).toHaveBeenCalledWith(
+      'https://accept.paymob.com/api/acceptance/void_refund/refund',
+      { transaction_id: 'charge-1', amount_cents: '1300' },
+      { headers: { Authorization: 'Token test-secret-key' } },
+    );
+  });
+
+  it('translates Paymob connection failures to service unavailable', async () => {
+    httpService.post.mockReturnValue(
+      throwError(() => new AxiosError('Connection refused', 'ECONNREFUSED')),
+    );
+
+    await expect(
+      service.refund({
+        transaction_id: 'charge-1',
+        amount_cents: 1300,
+        idempotencyKey: 'refund:payment-1:1300',
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('extends the booking hold and matching seat holds transactionally', async () => {
+    const originalExpiry = bookingHoldExpiresAt;
+    const newExpiry = new Date(originalExpiry.getTime() + 120_000);
+
+    await expect(
+      service.updateBookingExpiry('booking-1', 120_000),
+    ).resolves.toMatchObject({
+      bookingId: 'booking-1',
+      status: BookingStatus.RESERVED,
+      expiresAt: newExpiry,
+    });
+
+    expect(webhookTransaction.booking.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'booking-1',
+        status: BookingStatus.RESERVED,
+        holdExpiresAt: originalExpiry,
+      },
+      data: { holdExpiresAt: newExpiry },
+    });
+    expect(seatInventory.updateHeldSeatsExpiry).toHaveBeenCalledWith(
+      'booking-1',
+      newExpiry,
+      webhookTransaction,
+    );
   });
 
   it('rejects mock checkout outside development and test', async () => {
@@ -396,7 +504,7 @@ describe('WalletPaymentService load-test mock mode', () => {
       id: 'payment-1',
       bookingId: 'booking-1',
       providerPaymentId: '456',
-      status: PaymentStatus.SUCCEEDED,
+      status: PaymentStatus.REFUND_PENDING,
       amount: 1300,
       refundedAmount: 0,
       currency: 'EGP',
@@ -418,7 +526,7 @@ describe('WalletPaymentService load-test mock mode', () => {
     expect(webhookTransaction.payment.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'payment-1',
-        status: PaymentStatus.SUCCEEDED,
+        status: PaymentStatus.REFUND_PENDING,
         refundedAmount: 0,
       },
       data: {
@@ -517,6 +625,37 @@ describe('WalletPaymentService load-test mock mode', () => {
     );
     expect(webhookTransaction.booking.updateMany).not.toHaveBeenCalled();
     expect(seatInventory.releaseSoldSeats).not.toHaveBeenCalled();
+  });
+
+  it('clears a pending refund state when Paymob reports the refund failed', async () => {
+    webhookTransaction.payment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      bookingId: 'booking-1',
+      providerPaymentId: '456',
+      status: PaymentStatus.REFUND_PENDING,
+      amount: 1300,
+      refundedAmount: 0,
+      currency: 'EGP',
+    });
+
+    const result = await service.parseWebhook(
+      signedWebhookRequest({
+        id: 9004,
+        is_refunded: true,
+        error_occured: true,
+        success: false,
+      }),
+    );
+
+    expect(result.type).toBe('REFUND_FAILED');
+    expect(webhookTransaction.payment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'payment-1',
+        status: PaymentStatus.REFUND_PENDING,
+      },
+      data: { status: PaymentStatus.SUCCEEDED },
+    });
+    expect(walletService.updateBalance).not.toHaveBeenCalled();
   });
 
 });

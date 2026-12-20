@@ -19,8 +19,9 @@ Redis for public event caching.
   and seats. Public seat maps and availability counts show seats as
   `AVAILABLE`, `HELD`, or `SOLD`.
 - **Bookings:** clients reserve available seats, view their bookings, and
-  cancel reserved bookings. Booking creation requires an `Idempotency-Key`
-  header and records the request in the database.
+  cancel reserved bookings or request a refund for confirmed bookings before
+  the event cancellation deadline. Booking creation requires an
+  `Idempotency-Key` header and records the request in the database.
 - **Payments:** clients can create a Paymob checkout intention. A shared
   `/payment/paymob/webhook` endpoint verifies payment and refund webhooks using
   Paymob's HMAC and records deliveries to prevent duplicate processing.
@@ -46,14 +47,15 @@ organizer wallet currently supports EGP only.
 3. The client starts checkout. Paymob's payment webhook verifies the event,
    confirms the booking and seats, credits the organizer wallet, and records
    the sale.
-4. **Refunds are inbound-only in this application.** Initiate a refund through
-   Paymob (or the configured Paymob operations flow); the shared webhook then
-   updates the payment, wallet ledger, booking, seats, and tickets. Partial
-   refunds update the refunded total but leave the booking active. A full
-   cumulative refund cancels the booking and releases sold seats.
-5. The booking cancellation endpoint cancels `RESERVED` bookings only. It
-   does not request a Paymob refund. `WalletPaymentService.refund()` is not
-   implemented.
+4. A client can request cancellation of a confirmed booking only if its event
+   has a cancellation deadline and the request arrives strictly before it. The
+   API prevents duplicate refund requests and submits a Paymob refund using the
+   charge transaction ID recorded by the successful payment webhook.
+5. Refund submission is asynchronous: the booking remains confirmed and seats
+   remain sold while Paymob processes the request. The shared webhook updates
+   the wallet and payment; a full cumulative refund cancels the booking and
+   releases seats and tickets. A failed refund webhook makes the payment
+   eligible for another request.
 
 ## Roles
 
@@ -68,6 +70,27 @@ Public event discovery, seat maps/availability, registration, login, OAuth
 entrypoints, and the Paymob webhook do not require a bearer token. Admin
 accounts are not created through public registration; provision them through a
 controlled administrative process.
+
+## Error responses
+
+HTTP errors use a consistent JSON shape:
+
+```json
+{
+  "statusCode": 503,
+  "error": "Service Unavailable",
+  "message": "Database is currently unavailable",
+  "timestamp": "2026-12-20T23:59:00.000Z",
+  "path": "/events"
+}
+```
+
+Existing domain and validation errors retain their HTTP status and message.
+Common Prisma constraint errors are mapped to client-safe `400`, `404`, or
+`409` responses. Database, Redis, and upstream connection failures return
+`503`; upstream HTTP failures return `502`. Unexpected server errors return a
+generic `500` message, with details written to server logs rather than returned
+to clients.
 
 ## API overview
 
@@ -122,7 +145,7 @@ bookings cannot be deleted; cancel them instead.
 | `GET /bookings/:bookingId` | Client or super admin | Get a booking |
 | `GET /events/:eventId/bookings` | Owner or super admin | List bookings for an event |
 | `GET /events/:eventId/bookings/:bookingId` | Owner or super admin | Get an event booking |
-| `PATCH /bookings/:bookingId/cancel` | Client or super admin | Cancel a reserved booking |
+| `PATCH /bookings/:bookingId/cancel` | Client or super admin | Cancel a reserved booking, or request a refund for a confirmed booking before the event cancellation deadline |
 | `POST /bookings/:bookingId/checkout` | Client | Create a Paymob checkout intention |
 | `POST /payment/paymob/webhook` | Public; HMAC-verified | Process payment or refund events on the same route |
 
@@ -184,8 +207,10 @@ successful payment or refund webhook. Do not use mock mode in production.
 Register the public URL
 `https://<your-api-host>/payment/paymob/webhook` as the transaction callback in
 Paymob. The webhook validates Paymob's HMAC with `SECRET_KEY` before changing
-payment or booking data. Refunds must be initiated through Paymob; this API
-does not call an outbound refund endpoint.
+payment or booking data. The cancellation endpoint submits confirmed-booking
+refunds to Paymob. Keep the booking confirmed until Paymob's successful refund
+webhook is received; that callback finalizes wallet accounting and releases the
+seats and tickets.
 
 **Before enabling live checkout:** the checkout code currently hard-codes its
 `notification_url` to a development tunnel. `PAYMOB_TRANSACTION_CALLBACK` is

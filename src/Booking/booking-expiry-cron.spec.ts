@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { BookingService } from './booking.service.ts';
 import { BookingExpiryService } from './booking-expiry-cron.ts';
 
@@ -12,6 +13,7 @@ const service = new BookingExpiryService(
 
 describe('BookingExpiryService', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
   });
 
@@ -41,16 +43,41 @@ describe('BookingExpiryService', () => {
     },
   );
 
-  it('propagates expiry errors and stops processing later bookings', async () => {
-    const error = new Error('Expiry failed');
+  it('logs a failed booking and continues expiring the remaining bookings', async () => {
+    const errorLogger = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
     bookingService.getAllExpiredBooking.mockResolvedValue([
       { id: 'booking-1' },
       { id: 'booking-2' },
     ]);
-    bookingService.expireBooking.mockRejectedValue(error);
+    bookingService.expireBooking
+      .mockRejectedValueOnce(new Error('Expiry failed'))
+      .mockResolvedValueOnce({});
 
-    await expect(service.expiryStaleBookings()).rejects.toBe(error);
-    expect(bookingService.expireBooking).toHaveBeenCalledOnce();
-    expect(bookingService.expireBooking).toHaveBeenCalledWith('booking-1');
+    await expect(service.expiryStaleBookings()).resolves.toBeUndefined();
+    expect(bookingService.expireBooking).toHaveBeenCalledTimes(2);
+    expect(bookingService.expireBooking).toHaveBeenNthCalledWith(
+      1,
+      'booking-1',
+    );
+    expect(bookingService.expireBooking).toHaveBeenNthCalledWith(
+      2,
+      'booking-2',
+    );
+    expect(errorLogger).toHaveBeenCalledOnce();
+  });
+
+  it('logs a failure to query expired bookings', async () => {
+    const errorLogger = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    bookingService.getAllExpiredBooking.mockRejectedValue(
+      new Error('Database unavailable'),
+    );
+
+    await expect(service.expiryStaleBookings()).resolves.toBeUndefined();
+    expect(bookingService.expireBooking).not.toHaveBeenCalled();
+    expect(errorLogger).toHaveBeenCalledOnce();
   });
 });

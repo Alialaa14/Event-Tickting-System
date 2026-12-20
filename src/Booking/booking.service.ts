@@ -1,5 +1,5 @@
 import {
-  BadRequestException,
+  BadGatewayException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -13,11 +13,19 @@ import { IdempotencyService } from "../Idempotency/idempotency.service.ts";
 import type { UserPrincipal } from "../Users/users.service.ts";
 import { UsersService } from "../Users/users.service.ts";
 import { BookingSeatsService } from "./booking-seats/booking-seats.service.ts";
-import { BookingStatus, UserRole } from "../../generated/prisma/enums.ts";
+import {
+  BookingStatus,
+  PaymentStatus,
+  UserRole,
+  WalletTransactionStatus,
+  WalletTransactionType,
+} from "../../generated/prisma/enums.ts";
 import { Prisma } from "../../generated/prisma/browser.ts";
 import { QueryBuilder } from "../utils/queryBuilder/queryBuilder.service.ts";
 import type { Booking } from "../../generated/prisma/browser.ts";
 import type { IdempotencyRecord } from "../../generated/prisma/browser.ts";
+import { WalletPaymentService } from "../Payment/walletPayment/walletPayment.service.ts";
+import type { RefundInput, RefundResult } from "../Payment/payment.interface.ts";
 const SCOPE = "BOOKING"
 const PATH = "/api/v1/events/:eventId/bookings" 
 const METHOD = "POST" 
@@ -54,6 +62,10 @@ export type BookingResponse = {
     number: string;
     price: number;
   }[];
+};
+
+export type BookingCancellationResponse = BookingResponse & {
+  refund?: RefundResult;
 };
 
 function hasBookingSeats(booking: Booking): booking is BookingWithSeats {
@@ -99,7 +111,8 @@ export class BookingService {
          private readonly bookingSeatsService: BookingSeatsService,
          private readonly eventsService: EventsService,
           private readonly idemPotencyService: IdempotencyService , 
-          private readonly UserService : UsersService
+          private readonly UserService : UsersService,
+          private readonly walletPaymentService: WalletPaymentService,
     ){}
 
 
@@ -113,7 +126,6 @@ export class BookingService {
     */
     async createBooking(User:UserPrincipal , eventId:string , seats:string[] , idempotency:string){
             // let existing: IdempotencyRecord | undefined;
-            console.log("hhe")
             // try {
             //   existing = await this.idemPotencyService.findByRequest(
             //     SCOPE,
@@ -131,16 +143,13 @@ export class BookingService {
             // }
 
         try {
-          console.log("01")
-            await this.assertUserOrThrow(User.sub , User)
-            console.log("02")
+
+          await this.assertUserOrThrow(User.sub , User)
             await this.seatService.assertEvent(eventId)
-            console.log("0")
             const heldSeats = await this.seatService.getSeatsByIds(
                  eventId,
                  seats,
                )
-               console.log("1")
             // in transaction the following procces will go inside it 
             /**
              hold the seats and insert active booking Id and update status
@@ -159,8 +168,8 @@ export class BookingService {
                 status:BookingStatus.RESERVED
               }, tx)
 
-              console.log("2")
 
+              
              
               
               // hold seats and insert the active booking Id
@@ -171,7 +180,6 @@ export class BookingService {
                  tx,
                )
 
-               console.log("3")
                // Create BookSeats
              
                await this.bookingSeatsService.createMany(
@@ -183,7 +191,6 @@ export class BookingService {
                  })),
                  tx,
                )
-        console.log("4")
                // Create Idem Record
                await this.idemPotencyService.createRecord({
                 userId:User.sub , 
@@ -196,7 +203,6 @@ export class BookingService {
                 response: this.toResponse(booking) , 
                 expiresAt:holdExpiresAt
                }, tx)
-               console.log("i am here")
                return {
                 data:this.toResponse(booking) ,
                 totalAmount : heldSeats.reduce((acc , s)=>s.priceTier.amount + acc , 0) , 
@@ -291,66 +297,166 @@ export class BookingService {
       bookingId: string,
       user: UserPrincipal,
       cancellationReason?: string,
-    ): Promise<BookingResponse> {
-      return this.prismaService.prisma.$transaction(async (tx) => {
+    ): Promise<BookingCancellationResponse> {
+      const cancellation = await this.prismaService.prisma.$transaction(async (tx) => {
         const bookingWhere = {
           id: bookingId,
           ...(user.role === UserRole.SUPER_ADMIN ? {} : { userId: user.sub }),
         };
         const booking = await tx.booking.findFirst({
           where: bookingWhere,
-          select: {
-            id: true,
-            eventId: true,
-            status: true,
-            bookingSeats: { select: { seatId: true } },
+          include: {
+            ...bookingWithSeatsInclude,
+            event: { select: { cancellationDeadlineAt: true } },
           },
         });
 
         if (!booking) {
           throw new NotFoundException("Booking not found");
         }
-        if (booking.status !== BookingStatus.RESERVED) {
+
+        const seatIds = booking.bookingSeats.map(({ seatId }) => seatId);
+        const now = new Date();
+        if (booking.status === BookingStatus.RESERVED) {
+          const seats = await this.seatService.getSeatsByIds(
+            booking.eventId,
+            seatIds,
+            tx,
+          );
+          if (seats.length === 0) {
+            throw new ConflictException("Booking has no seats to release");
+          }
+
+          const updated = await tx.booking.updateMany({
+            where: { ...bookingWhere, status: BookingStatus.RESERVED },
+            data: {
+              status: BookingStatus.CANCELLED,
+              cancelledAt: now,
+              cancellationReason: cancellationReason ?? null,
+              holdExpiresAt: null,
+            },
+          });
+          if (updated.count !== 1) {
+            throw new ConflictException("Booking can no longer be cancelled");
+          }
+
+          await this.seatInventory.releaseSeats(bookingId, tx);
+          const cancelledBooking = await tx.booking.findUnique({
+            where: { id: bookingId },
+            include: bookingWithSeatsInclude,
+          });
+          if (!cancelledBooking) {
+            throw new NotFoundException("Booking not found");
+          }
+
+          return {
+            booking: this.toResponseWithSeats(cancelledBooking),
+            refundInput: null,
+            paymentId: null,
+          };
+        }
+
+        if (booking.status !== BookingStatus.CONFIRMED) {
           throw new ConflictException(
-            "Only reserved bookings can be cancelled",
+            "Only reserved or confirmed bookings can be cancelled",
           );
         }
 
-        const seatIds = booking.bookingSeats.map(({ seatId }) => seatId);
-        const seats = await this.seatService.getSeatsByIds(
-          booking.eventId,
-          seatIds,
-          tx,
-        );
-        if (seats.length === 0) {
-          throw new ConflictException("Booking has no seats to release");
+        const cancellationDeadlineAt = booking.event.cancellationDeadlineAt;
+        if (!cancellationDeadlineAt || now >= cancellationDeadlineAt) {
+          throw new ConflictException(
+            "Confirmed bookings can only be cancelled before the event cancellation deadline",
+          );
         }
 
-        const now = new Date();
-        const updated = await tx.booking.updateMany({
-          where: { ...bookingWhere, status: BookingStatus.RESERVED },
-          data: {
-            status: BookingStatus.CANCELLED,
-            cancelledAt: now,
-            cancellationReason: cancellationReason ?? null,
-            holdExpiresAt: null,
+        const payment = await tx.payment.findFirst({
+          where: {
+            bookingId,
+            provider: "PAYMOB",
+            status: {
+              in: [PaymentStatus.SUCCEEDED, PaymentStatus.REFUND_PENDING],
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            status: true,
+            amount: true,
+            refundedAmount: true,
           },
         });
-        if (updated.count !== 1) {
-          throw new ConflictException("Booking can no longer be cancelled");
+        if (!payment || payment.status === PaymentStatus.REFUND_PENDING) {
+          throw new ConflictException(
+            "A successful payment is required and must not already have a pending refund",
+          );
         }
 
-        await this.seatInventory.releaseSeats(bookingId, tx);
-        const cancelledBooking = await tx.booking.findUnique({
-          where: { id: bookingId },
-          include: bookingWithSeatsInclude,
+        const refundableAmount = payment.amount - payment.refundedAmount;
+        if (refundableAmount <= 0) {
+          throw new ConflictException("Payment has no refundable balance");
+        }
+
+        const saleTransaction = await tx.walletTransaction.findFirst({
+          where: {
+            paymentId: payment.id,
+            type: WalletTransactionType.SALE,
+            status: WalletTransactionStatus.SUCCEEDED,
+          },
+          select: { providerTransactionId: true },
         });
-        if (!cancelledBooking) {
-          throw new NotFoundException("Booking not found");
+        if (!saleTransaction?.providerTransactionId) {
+          throw new ConflictException(
+            "The Paymob charge transaction is not available for refund",
+          );
         }
 
-        return this.toResponseWithSeats(cancelledBooking);
+        const claimedPayment = await tx.payment.updateMany({
+          where: {
+            id: payment.id,
+            status: PaymentStatus.SUCCEEDED,
+            refundedAmount: payment.refundedAmount,
+          },
+          data: { status: PaymentStatus.REFUND_PENDING },
+        });
+        if (claimedPayment.count !== 1) {
+          throw new ConflictException(
+            "Payment refund state changed; please retry",
+          );
+        }
+
+        const refundInput: RefundInput = {
+          transaction_id: saleTransaction.providerTransactionId,
+          amount_cents: refundableAmount,
+          reason: cancellationReason ?? `Booking ${bookingId} cancellation`,
+          idempotencyKey: `refund:${payment.id}:${refundableAmount}`,
+        };
+        console.log(`Transaction id is  ${refundInput.transaction_id} and type is ${typeof refundInput.transaction_id}`)
+        return {
+          booking: this.toResponseWithSeats(booking),
+          refundInput,
+          paymentId: payment.id,
+        };
       });
+
+      if (!cancellation.refundInput || !cancellation.paymentId) {
+        return cancellation.booking;
+      }
+      console.log(cancellation.refundInput)
+      const refund = await this.walletPaymentService.refund(
+        cancellation.refundInput,
+      );
+      if (refund.status === "FAILED") {
+        await this.prismaService.prisma.payment.updateMany({
+          where: {
+            id: cancellation.paymentId,
+            status: PaymentStatus.REFUND_PENDING,
+          },
+          data: { status: PaymentStatus.SUCCEEDED },
+        });
+        throw new BadGatewayException("Paymob rejected the refund request");
+      }
+
+      return { ...cancellation.booking, refund };
     }
 
     async confirmBooking(bookingId: string): Promise<BookingResponse> {
@@ -518,80 +624,7 @@ export class BookingService {
       bookingId: string,
       ttl: number,
     ): Promise<BookingResponse> {
-      if (!Number.isSafeInteger(ttl) || ttl <= 0) {
-        throw new BadRequestException(
-          'Booking expiry extension must be a positive number of milliseconds',
-        );
-      }
-
-      return this.prismaService.prisma.$transaction(async (tx) => {
-        const now = new Date();
-        const booking = await tx.booking.findUnique({
-          where: { id: bookingId },
-          select: {
-            id: true,
-            status: true,
-            holdExpiresAt: true,
-            bookingSeats: { select: { seatId: true } },
-          },
-        });
-
-        if (!booking) {
-          throw new NotFoundException('Booking not found');
-        }
-        if (
-          booking.status !== BookingStatus.RESERVED ||
-          !booking.holdExpiresAt ||
-          booking.holdExpiresAt <= now
-        ) {
-          throw new ConflictException(
-            'Only reserved bookings with an active hold can be extended',
-          );
-        }
-        if (booking.bookingSeats.length === 0) {
-          throw new ConflictException('Booking has no seats to extend');
-        }
-
-        const holdExpiresAt = new Date(
-          booking.holdExpiresAt.getTime() + ttl,
-        );
-        if (Number.isNaN(holdExpiresAt.getTime())) {
-          throw new BadRequestException('Booking expiry extension is too large');
-        }
-
-        const updated = await tx.booking.updateMany({
-          where: {
-            id: bookingId,
-            status: BookingStatus.RESERVED,
-            holdExpiresAt: booking.holdExpiresAt,
-          },
-          data: { holdExpiresAt },
-        });
-        if (updated.count !== 1) {
-          throw new ConflictException('Booking expiry could not be extended');
-        }
-
-        const updatedSeatCount = await this.seatInventory.updateHeldSeatsExpiry(
-          bookingId,
-          holdExpiresAt,
-          tx,
-        );
-        if (updatedSeatCount !== booking.bookingSeats.length) {
-          throw new ConflictException(
-            'Not all booking seats are currently held',
-          );
-        }
-
-        const updatedBooking = await tx.booking.findUnique({
-          where: { id: bookingId },
-          include: bookingWithSeatsInclude,
-        });
-        if (!updatedBooking) {
-          throw new NotFoundException('Booking not found');
-        }
-
-        return this.toResponseWithSeats(updatedBooking);
-      });
+      return this.walletPaymentService.updateBookingExpiry(bookingId, ttl);
     }
  
     private newBookingQueryBuilder():QueryBuilder<Booking , Prisma.BookingWhereInput>{

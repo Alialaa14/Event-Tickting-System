@@ -28,7 +28,15 @@ class RedisClientLifecycle implements OnApplicationShutdown {
 
   async onApplicationShutdown(): Promise<void> {
     if (this.client.status !== 'end') {
-      await this.client.quit();
+      try {
+        await this.client.quit();
+      } catch (error) {
+        this.logger.error(
+          'Failed to close Redis connection',
+          error instanceof Error ? error.stack : String(error),
+        );
+        this.client.disconnect();
+      }
     }
   }
 }

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './Auth/Auth.module.ts';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './common/guards/auth.guard.ts';
 import { AuthorizationGuard } from './common/guards/Authorization.gurad.ts';
 import { EventsModule } from './Events/events.module.ts';
@@ -14,6 +14,7 @@ import { BookingModule } from './Booking/booking.module.ts';
 import { WalletPaymentModule } from './Payment/walletPayment/walletPayment.module.ts';
 import { WalletModule } from './Wallet/wallet.module.ts';
 import { WalletTransactionsModule } from './WalletTransactions/wallet-transactions.module.ts';
+import { HttpExceptionFilter } from './common/exceptions/http-exception.filter.ts';
 
 @Module({
   imports: [
@@ -34,6 +35,10 @@ import { WalletTransactionsModule } from './WalletTransactions/wallet-transactio
   ],
   controllers: [],
   providers: [
+    {
+      provide: APP_FILTER,
+      useClass: HttpExceptionFilter,
+    },
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

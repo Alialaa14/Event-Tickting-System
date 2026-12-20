@@ -1,25 +1,38 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnApplicationShutdown,
+} from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../../generated/prisma/client.ts';
 import { ConfigService } from '@nestjs/config';
 
 @Injectable()
-export class PrismaService {
+export class PrismaService implements OnApplicationShutdown {
+  private readonly logger = new Logger(PrismaService.name);
   private adapter: PrismaPg;
   public prisma: PrismaClient;
   constructor(private readonly configService: ConfigService) {
     this.adapter = new PrismaPg({
-      connectionString: this.configService.get<string>('DATABASE_URL'),
+    connectionString: this.configService.getOrThrow<string>('DATABASE_URL'),
     });
     this.prisma = new PrismaClient({ adapter: this.adapter });
   }
 
-  connectDB = async () => {
+  async connectDB(): Promise<void> {
     try {
       await this.prisma.$connect();
-      console.log(`Database connected successfully to ${this.configService.get<string>('DATABASE_URL')}`);
+      this.logger.log('Database connected successfully');
     } catch (error) {
-      console.log(error);
+      this.logger.error(
+        'Database connection failed',
+        error instanceof Error ? error.stack : String(error),
+      );
+      throw error;
     }
-  };
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.prisma.$disconnect();
+  }
 }

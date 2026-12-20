@@ -7,6 +7,7 @@ import { BookingSeatsModule } from './booking-seats/booking-seats.module.ts';
 import { EventsModule } from '../Events/events.module.ts';
 import { IdempotencyModule } from '../Idempotency/idempotency.module.ts';
 import { UsersModule } from '../Users/users.module.ts';
+import { WalletPaymentModule } from '../Payment/walletPayment/walletPayment.module.ts';
 
 @Module({
   exports: [BookingService, BookingSeatsModule],
@@ -17,6 +18,7 @@ import { UsersModule } from '../Users/users.module.ts';
     EventsModule,
     IdempotencyModule,
     UsersModule,
+    WalletPaymentModule,
   ],
   providers: [BookingService],
   controllers: [BookingController],
