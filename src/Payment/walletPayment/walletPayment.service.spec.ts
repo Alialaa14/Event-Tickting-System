@@ -15,6 +15,7 @@ import { SeatInventoryService } from '../../Seats/seat-inventory.service.ts';
 import { PrismaService } from '../../utils/prisma/prisma.service.ts';
 import { WalletService } from '../../Wallet/wallet.service.ts';
 import { WalletTransactionsService } from '../../WalletTransactions/wallet-transactions.service.ts';
+import { TicketService } from '../../Ticket/ticket.services.ts';
 import { WalletPaymentService } from './walletPayment.service.ts';
 
 const webhookTransaction = {
@@ -35,9 +36,6 @@ const webhookTransaction = {
   },
   bookingSeat: {
     count: vi.fn(),
-  },
-  ticket: {
-    updateMany: vi.fn(),
   },
 };
 
@@ -127,6 +125,10 @@ describe('WalletPaymentService load-test mock mode', () => {
   const walletTransactionsService = {
     createTransaction: vi.fn(),
     updateTransactionStatus: vi.fn(),
+  };
+  const ticketService = {
+    createTicketsForBooking: vi.fn(),
+    cancelTicketsForBooking: vi.fn(),
   };
   let bookingHoldExpiresAt = new Date();
   let nodeEnvironment = 'test';
@@ -222,7 +224,6 @@ describe('WalletPaymentService load-test mock mode', () => {
     );
     webhookTransaction.seat.updateMany.mockResolvedValue({ count: 1 });
     webhookTransaction.bookingSeat.count.mockResolvedValue(2);
-    webhookTransaction.ticket.updateMany.mockResolvedValue({ count: 2 });
     seatInventory.confirmSeats.mockResolvedValue(2);
     seatInventory.releaseSoldSeats.mockResolvedValue({ count: 2 });
     seatInventory.updateHeldSeatsExpiry.mockResolvedValue(1);
@@ -233,6 +234,8 @@ describe('WalletPaymentService load-test mock mode', () => {
       id: 'wallet-transaction-1',
     });
     walletTransactionsService.updateTransactionStatus.mockResolvedValue({});
+    ticketService.createTicketsForBooking.mockResolvedValue(2);
+    ticketService.cancelTicketsForBooking.mockResolvedValue(2);
     const configService = {
       getOrThrow: vi.fn((key: string) => {
         if (key === 'PAYMOB_INTEGRATION_ID') return '12345';
@@ -260,6 +263,7 @@ describe('WalletPaymentService load-test mock mode', () => {
           provide: WalletTransactionsService,
           useValue: walletTransactionsService,
         },
+        { provide: TicketService, useValue: ticketService },
       ],
     }).compile();
 
@@ -453,6 +457,10 @@ describe('WalletPaymentService load-test mock mode', () => {
       data: { status: PaymentStatus.SUCCEEDED },
     });
     expect(seatInventory.confirmSeats).toHaveBeenCalledOnce();
+    expect(ticketService.createTicketsForBooking).toHaveBeenCalledWith(
+      'booking-1',
+      webhookTransaction,
+    );
     expect(webhookTransaction.booking.updateMany).toHaveBeenCalledTimes(2);
     expect(walletService.createWallet).toHaveBeenCalledWith(
       'owner-1',
@@ -577,10 +585,10 @@ describe('WalletPaymentService load-test mock mode', () => {
       'booking-1',
       webhookTransaction,
     );
-    expect(webhookTransaction.ticket.updateMany).toHaveBeenCalledWith({
-      where: { bookingId: 'booking-1', status: 'ISSUED' },
-      data: { status: 'CANCELLED' },
-    });
+    expect(ticketService.cancelTicketsForBooking).toHaveBeenCalledWith(
+      'booking-1',
+      webhookTransaction,
+    );
   });
 
   it('keeps the booking confirmed until cumulative refunds cover the payment', async () => {

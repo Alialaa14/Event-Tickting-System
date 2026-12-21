@@ -15,6 +15,7 @@ import { WalletPaymentModule } from './Payment/walletPayment/walletPayment.modul
 import { WalletModule } from './Wallet/wallet.module.ts';
 import { WalletTransactionsModule } from './WalletTransactions/wallet-transactions.module.ts';
 import { HttpExceptionFilter } from './common/exceptions/http-exception.filter.ts';
+import { TicketModule } from './Ticket/ticket.module.ts';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { HttpExceptionFilter } from './common/exceptions/http-exception.filter.t
     WalletPaymentModule,
     WalletModule,
     WalletTransactionsModule,
+    TicketModule
   ],
   controllers: [],
   providers: [
