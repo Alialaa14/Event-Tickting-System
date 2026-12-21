@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { BookingService } from './booking.service.ts';
 import { PrismaModule } from '../utils/prisma/prisma.module.ts';
 import { SeatsModule } from '../Seats/seats.module.ts';
@@ -20,7 +20,7 @@ import { WalletPaymentModule } from '../Payment/walletPayment/walletPayment.modu
     UsersModule,
     WalletPaymentModule,
   ],
-  providers: [BookingService],
+  providers: [BookingService , Logger],
   controllers: [BookingController],
 })
 export class BookingModule {}
