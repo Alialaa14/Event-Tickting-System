@@ -1,5 +1,16 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
-import { BookingStatus, UserRole } from '../../generated/prisma/enums.ts';
+import {
+  BadGatewayException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  BookingStatus,
+  PaymentStatus,
+  UserRole,
+  WalletTransactionStatus,
+  WalletTransactionType,
+} from '../../generated/prisma/enums.ts';
+import type { WalletPaymentService } from '../Payment/walletPayment/walletPayment.service.ts';
 import { EventsService } from '../Events/events.service.ts';
 import { IdempotencyService } from '../Idempotency/idempotency.service.ts';
 import { SeatInventoryService } from '../Seats/seat-inventory.service.ts';
@@ -58,6 +69,7 @@ const prismaService = {
       findMany: vi.fn(),
       count: vi.fn(),
     },
+    payment: { updateMany: vi.fn() },
     $transaction: vi.fn(),
   },
 };
@@ -66,6 +78,13 @@ const transaction = {
     findFirst: vi.fn(),
     findUnique: vi.fn(),
     updateMany: vi.fn(),
+  },
+  payment: {
+    findFirst: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  walletTransaction: {
+    findFirst: vi.fn(),
   },
 };
 const seatInventoryService = {
@@ -76,6 +95,10 @@ const seatInventoryService = {
 const seatService = { getSeatsByIds: vi.fn() };
 const usersService = { getUserById: vi.fn() };
 const eventsService = { findManageableById: vi.fn() };
+const walletPaymentService = {
+  refund: vi.fn(),
+  updateBookingExpiry: vi.fn(),
+};
 const service = new BookingService(
   prismaService as unknown as PrismaService,
   seatInventoryService as unknown as SeatInventoryService,
@@ -84,6 +107,7 @@ const service = new BookingService(
   eventsService as unknown as EventsService,
   {} as IdempotencyService,
   usersService as unknown as UsersService,
+  walletPaymentService as unknown as WalletPaymentService,
 );
 
 describe('BookingService', () => {
@@ -261,6 +285,7 @@ describe('BookingService', () => {
       eventId: 'event-1',
       status: BookingStatus.RESERVED,
       bookingSeats: [{ seatId: 'seat-1' }],
+      event: { cancellationDeadlineAt: null },
     });
     transaction.booking.updateMany.mockResolvedValue({ count: 1 });
     transaction.booking.findUnique.mockResolvedValue({
@@ -283,11 +308,9 @@ describe('BookingService', () => {
 
     expect(transaction.booking.findFirst).toHaveBeenCalledWith({
       where: { id: 'booking-1', userId: 'user-1' },
-      select: {
-        id: true,
-        eventId: true,
-        status: true,
-        bookingSeats: { select: { seatId: true } },
+      include: {
+        ...bookingWithSeatsInclude,
+        event: { select: { cancellationDeadlineAt: true } },
       },
     });
     expect(seatService.getSeatsByIds).toHaveBeenCalledWith(
@@ -321,6 +344,7 @@ describe('BookingService', () => {
       eventId: 'event-1',
       status: BookingStatus.CONFIRMED,
       bookingSeats: [{ seatId: 'seat-1' }],
+      event: { cancellationDeadlineAt: null },
     });
 
     await expect(
@@ -332,6 +356,135 @@ describe('BookingService', () => {
     expect(seatService.getSeatsByIds).not.toHaveBeenCalled();
     expect(seatInventoryService.releaseSeats).not.toHaveBeenCalled();
     expect(transaction.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('requests a Paymob refund for a confirmed booking before the deadline', async () => {
+    const cancellationDeadlineAt = new Date(Date.now() + 60_000);
+    transaction.booking.findFirst.mockResolvedValue({
+      ...booking,
+      status: BookingStatus.CONFIRMED,
+      event: { cancellationDeadlineAt },
+    });
+    transaction.payment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      status: PaymentStatus.SUCCEEDED,
+      amount: 5000,
+      refundedAmount: 1000,
+    });
+    transaction.walletTransaction.findFirst.mockResolvedValue({
+      providerTransactionId: 'paymob-charge-1',
+    });
+    transaction.payment.updateMany.mockResolvedValue({ count: 1 });
+    walletPaymentService.refund.mockResolvedValue({ status: 'PENDING' });
+
+    await expect(
+      service.cancelBooking(
+        'booking-1',
+        { sub: 'user-1', role: UserRole.CLIENT },
+        'Changed plans',
+      ),
+    ).resolves.toMatchObject({
+      bookingId: 'booking-1',
+      status: BookingStatus.CONFIRMED,
+      refund: { status: 'PENDING' },
+    });
+
+    expect(transaction.payment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'payment-1',
+        status: PaymentStatus.SUCCEEDED,
+        refundedAmount: 1000,
+      },
+      data: { status: PaymentStatus.REFUND_PENDING },
+    });
+    expect(transaction.walletTransaction.findFirst).toHaveBeenCalledWith({
+      where: {
+        paymentId: 'payment-1',
+        type: WalletTransactionType.SALE,
+        status: WalletTransactionStatus.SUCCEEDED,
+      },
+      select: { providerTransactionId: true },
+    });
+    expect(walletPaymentService.refund).toHaveBeenCalledWith({
+      transaction_id: 'paymob-charge-1',
+      amount_cents: 4000,
+      reason: 'Changed plans',
+      idempotencyKey: 'refund:payment-1:4000',
+    });
+    expect(seatInventoryService.releaseSeats).not.toHaveBeenCalled();
+  });
+
+  it('rejects confirmed-booking cancellation at the deadline without requesting a refund', async () => {
+    transaction.booking.findFirst.mockResolvedValue({
+      ...booking,
+      status: BookingStatus.CONFIRMED,
+      event: { cancellationDeadlineAt: new Date(Date.now() - 1) },
+    });
+
+    await expect(
+      service.cancelBooking(
+        'booking-1',
+        { sub: 'user-1', role: UserRole.CLIENT },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(transaction.payment.findFirst).not.toHaveBeenCalled();
+    expect(walletPaymentService.refund).not.toHaveBeenCalled();
+  });
+
+  it('rejects another cancellation while a refund is already pending', async () => {
+    transaction.booking.findFirst.mockResolvedValue({
+      ...booking,
+      status: BookingStatus.CONFIRMED,
+      event: { cancellationDeadlineAt: new Date(Date.now() + 60_000) },
+    });
+    transaction.payment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      status: PaymentStatus.REFUND_PENDING,
+      amount: 5000,
+      refundedAmount: 0,
+    });
+
+    await expect(
+      service.cancelBooking(
+        'booking-1',
+        { sub: 'user-1', role: UserRole.CLIENT },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(walletPaymentService.refund).not.toHaveBeenCalled();
+  });
+
+  it('restores payment eligibility when the provider rejects the refund', async () => {
+    transaction.booking.findFirst.mockResolvedValue({
+      ...booking,
+      status: BookingStatus.CONFIRMED,
+      event: { cancellationDeadlineAt: new Date(Date.now() + 60_000) },
+    });
+    transaction.payment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      status: PaymentStatus.SUCCEEDED,
+      amount: 5000,
+      refundedAmount: 0,
+    });
+    transaction.walletTransaction.findFirst.mockResolvedValue({
+      providerTransactionId: 'paymob-charge-1',
+    });
+    transaction.payment.updateMany.mockResolvedValue({ count: 1 });
+    prismaService.prisma.payment.updateMany.mockResolvedValue({ count: 1 });
+    walletPaymentService.refund.mockResolvedValue({ status: 'FAILED' });
+
+    await expect(
+      service.cancelBooking(
+        'booking-1',
+        { sub: 'user-1', role: UserRole.CLIENT },
+      ),
+    ).rejects.toBeInstanceOf(BadGatewayException);
+    expect(prismaService.prisma.payment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'payment-1',
+        status: PaymentStatus.REFUND_PENDING,
+      },
+      data: { status: PaymentStatus.SUCCEEDED },
+    });
   });
 
   it('confirms a paid booking and its held seats in one transaction', async () => {
@@ -456,62 +609,21 @@ describe('BookingService', () => {
     expect(transaction.booking.updateMany).not.toHaveBeenCalled();
   });
 
-  it('extends the booking and all of its held seats in one transaction', async () => {
-    const existingExpiry = new Date(Date.now() + 60_000);
-    const newExpiry = new Date(existingExpiry.getTime() + 120_000);
-    const reservedBooking = {
-      id: 'booking-1',
-      status: BookingStatus.RESERVED,
-      holdExpiresAt: existingExpiry,
-      bookingSeats: [{ seatId: 'seat-1' }],
-    };
-    transaction.booking.findUnique
-      .mockResolvedValueOnce(reservedBooking)
-      .mockResolvedValueOnce({
-        ...booking,
-        status: BookingStatus.RESERVED,
-        holdExpiresAt: newExpiry,
-      });
-    transaction.booking.updateMany.mockResolvedValue({ count: 1 });
-    seatInventoryService.updateHeldSeatsExpiry.mockResolvedValue(1);
-
-    await expect(
-      service.updateBookingExpiry('booking-1', 120_000),
-    ).resolves.toMatchObject({
+  it('delegates booking hold extensions to wallet payments', async () => {
+    const response = {
       bookingId: 'booking-1',
       status: BookingStatus.RESERVED,
-      expiresAt: newExpiry,
-    });
-
-    expect(transaction.booking.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: 'booking-1',
-        status: BookingStatus.RESERVED,
-        holdExpiresAt: existingExpiry,
-      },
-      data: { holdExpiresAt: newExpiry },
-    });
-    expect(seatInventoryService.updateHeldSeatsExpiry).toHaveBeenCalledWith(
-      'booking-1',
-      newExpiry,
-      transaction,
-    );
-    expect(prismaService.prisma.$transaction).toHaveBeenCalledOnce();
-  });
-
-  it('rejects extending a booking when a held seat is missing', async () => {
-    const existingExpiry = new Date(Date.now() + 60_000);
-    transaction.booking.findUnique.mockResolvedValue({
-      id: 'booking-1',
-      status: BookingStatus.RESERVED,
-      holdExpiresAt: existingExpiry,
-      bookingSeats: [{ seatId: 'seat-1' }],
-    });
-    transaction.booking.updateMany.mockResolvedValue({ count: 1 });
-    seatInventoryService.updateHeldSeatsExpiry.mockResolvedValue(0);
+      expiresAt: new Date(Date.now() + 120_000),
+      seats: [],
+    };
+    walletPaymentService.updateBookingExpiry.mockResolvedValue(response);
 
     await expect(
       service.updateBookingExpiry('booking-1', 120_000),
-    ).rejects.toBeInstanceOf(ConflictException);
+    ).resolves.toBe(response);
+    expect(walletPaymentService.updateBookingExpiry).toHaveBeenCalledWith(
+      'booking-1',
+      120_000,
+    );
   });
 });

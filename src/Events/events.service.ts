@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { Redis } from 'ioredis';
@@ -84,7 +85,7 @@ export class EventsService {
   async listPublic(query: EventListQueryDto): Promise<PublicEventList> {
     const version = await this.getPublicCacheVersion();
     const cacheKey = this.getPublicListCacheKey(query, version);
-    const cached = await this.redis.get(cacheKey);
+    const cached = await this.withRedis(() => this.redis.get(cacheKey));
     if (cached !== null) {
       return this.deserializeCached<PublicEventList>(cached);
     }
@@ -100,11 +101,13 @@ export class EventsService {
       .paginate(query.page, query.limit)
       .findAll();
 
-    await this.redis.set(
-      cacheKey,
-      JSON.stringify(result),
-      'EX',
-      PUBLIC_EVENT_CACHE_TTL_SECONDS,
+    await this.withRedis(() =>
+      this.redis.set(
+        cacheKey,
+        JSON.stringify(result),
+        'EX',
+        PUBLIC_EVENT_CACHE_TTL_SECONDS,
+      ),
     );
     return result;
   }
@@ -126,7 +129,7 @@ export class EventsService {
   async findPublicById(id: string): Promise<Event> {
     const version = await this.getPublicCacheVersion();
     const cacheKey = `events:public:${version}:event:${id}`;
-    const cached = await this.redis.get(cacheKey);
+    const cached = await this.withRedis(() => this.redis.get(cacheKey));
     if (cached !== null) {
       return this.deserializeCached<Event>(cached);
     }
@@ -138,11 +141,13 @@ export class EventsService {
       })
       .findOne();
 
-    await this.redis.set(
-      cacheKey,
-      JSON.stringify(event),
-      'EX',
-      PUBLIC_EVENT_CACHE_TTL_SECONDS,
+    await this.withRedis(() =>
+      this.redis.set(
+        cacheKey,
+        JSON.stringify(event),
+        'EX',
+        PUBLIC_EVENT_CACHE_TTL_SECONDS,
+      ),
     );
     return event;
   }
@@ -244,8 +249,21 @@ export class EventsService {
   }
 
   private async getPublicCacheVersion(): Promise<number> {
-    const version = await this.redis.get(PUBLIC_EVENT_CACHE_VERSION_KEY);
+    const version = await this.withRedis(() =>
+      this.redis.get(PUBLIC_EVENT_CACHE_VERSION_KEY),
+    );
     return version === null ? 0 : Number(version);
+  }
+
+  private async withRedis<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      throw new ServiceUnavailableException(
+        'Redis is currently unavailable',
+        { cause: error },
+      );
+    }
   }
 
   private getPublicListCacheKey(
@@ -269,7 +287,7 @@ export class EventsService {
   }
 
   private async invalidatePublicCache(): Promise<void> {
-    await this.redis.incr(PUBLIC_EVENT_CACHE_VERSION_KEY);
+    await this.withRedis(() => this.redis.incr(PUBLIC_EVENT_CACHE_VERSION_KEY));
   }
 
   private deserializeCached<T>(cached: string): T {

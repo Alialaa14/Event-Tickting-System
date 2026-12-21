@@ -47,6 +47,7 @@ enum BookingStatus {
 enum PaymentStatus {
   PENDING
   SUCCEEDED
+  REFUND_PENDING
   FAILED
   REFUNDED
 }

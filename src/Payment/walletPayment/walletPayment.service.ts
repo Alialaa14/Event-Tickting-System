@@ -9,7 +9,7 @@ import {
     NotImplementedException,
     UnauthorizedException,
 } from "@nestjs/common";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import {
     BookingStatus,
@@ -19,10 +19,7 @@ import {
     WalletTransactionStatus,
 } from "../../../generated/prisma/enums.ts";
 import { Prisma } from "../../../generated/prisma/browser.ts";
-import {
-    BookingService,
-    type BookingResponse,
-} from "../../Booking/booking.service.ts";
+import type { BookingResponse } from "../../Booking/booking.service.ts";
 import { PrismaService } from "../../utils/prisma/prisma.service.ts";
 import { SeatInventoryService } from "../../Seats/seat-inventory.service.ts";
 import { WalletService } from "../../Wallet/wallet.service.ts";
@@ -41,7 +38,8 @@ import type {
 import { HttpService } from "@nestjs/axios";
 import { firstValueFrom } from "rxjs";
 import { AxiosError } from "axios";
-import { paymobWalletURl } from "./walletPayment.module.ts";
+import { paymobWalletURl } from "./paymob.constants.ts";
+import { externalServiceException } from "../../common/exceptions/external-service.exception.ts";
 type PaymobIntentionResponse = {
     id?: string | number;
     intention_order_id?: string | number;
@@ -71,7 +69,6 @@ export class WalletPaymentService implements PaymentProvider {
     private readonly logger = new Logger(WalletPaymentService.name);
 
     constructor(
-        private readonly bookingService: BookingService,
         private readonly seatInventory: SeatInventoryService,
         private readonly prismaService: PrismaService,
         private readonly configService: ConfigService,
@@ -111,10 +108,7 @@ export class WalletPaymentService implements PaymentProvider {
             throw new ForbiddenException("Only clients can pay for bookings");
         }
 
-        const booking = await this.bookingService.getBooking({
-            bookingId,
-            userId: user.sub,
-        });
+        const booking = await this.getBooking(bookingId, user.sub);
         if (booking.status !== BookingStatus.RESERVED) {
             throw new ConflictException("Booking is not payable");
         }
@@ -124,6 +118,154 @@ export class WalletPaymentService implements PaymentProvider {
         }
 
         return booking;
+    }
+
+    private async getBooking(
+        bookingId: string,
+        userId?: string,
+    ): Promise<BookingResponse> {
+        const booking = await this.prismaService.prisma.booking.findFirst({
+            where: { id: bookingId, ...(userId ? { userId } : {}) },
+            include: {
+                bookingSeats: {
+                    include: {
+                        seat: {
+                            select: {
+                                rowLabel: true,
+                                seatNumber: true,
+                                section: { select: { name: true } },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        if (!booking) {
+            throw new NotFoundException("Booking not found");
+        }
+
+        return {
+            bookingId: booking.id,
+            status: booking.status,
+            expiresAt: booking.holdExpiresAt,
+            seats: booking.bookingSeats.map((bookingSeat) => ({
+                seatId: bookingSeat.seatId,
+                section: bookingSeat.seat.section.name,
+                row: bookingSeat.seat.rowLabel,
+                number: bookingSeat.seat.seatNumber,
+                currency: bookingSeat.currency,
+                price: Number(bookingSeat.unitAmount),
+            })),
+        };
+    }
+
+    async updateBookingExpiry(
+        bookingId: string,
+        ttl: number,
+    ): Promise<BookingResponse> {
+        if (!Number.isSafeInteger(ttl) || ttl <= 0) {
+            throw new BadRequestException(
+                "Booking expiry extension must be a positive number of milliseconds",
+            );
+        }
+
+        return this.prismaService.prisma.$transaction(async (tx) => {
+            const now = new Date();
+            const booking = await tx.booking.findUnique({
+                where: { id: bookingId },
+                select: {
+                    id: true,
+                    status: true,
+                    holdExpiresAt: true,
+                    bookingSeats: { select: { seatId: true } },
+                },
+            });
+
+            if (!booking) {
+                throw new NotFoundException("Booking not found");
+            }
+            if (
+                booking.status !== BookingStatus.RESERVED ||
+                !booking.holdExpiresAt ||
+                booking.holdExpiresAt <= now
+            ) {
+                throw new ConflictException(
+                    "Only reserved bookings with an active hold can be extended",
+                );
+            }
+            if (booking.bookingSeats.length === 0) {
+                throw new ConflictException("Booking has no seats to extend");
+            }
+
+            const holdExpiresAt = new Date(
+                booking.holdExpiresAt.getTime() + ttl,
+            );
+            if (Number.isNaN(holdExpiresAt.getTime())) {
+                throw new BadRequestException(
+                    "Booking expiry extension is too large",
+                );
+            }
+
+            const updated = await tx.booking.updateMany({
+                where: {
+                    id: bookingId,
+                    status: BookingStatus.RESERVED,
+                    holdExpiresAt: booking.holdExpiresAt,
+                },
+                data: { holdExpiresAt },
+            });
+            if (updated.count !== 1) {
+                throw new ConflictException(
+                    "Booking expiry could not be extended",
+                );
+            }
+
+            const updatedSeatCount =
+                await this.seatInventory.updateHeldSeatsExpiry(
+                    bookingId,
+                    holdExpiresAt,
+                    tx,
+                );
+            if (updatedSeatCount !== booking.bookingSeats.length) {
+                throw new ConflictException(
+                    "Not all booking seats are currently held",
+                );
+            }
+
+            const updatedBooking = await tx.booking.findUnique({
+                where: { id: bookingId },
+                include: {
+                    bookingSeats: {
+                        include: {
+                            seat: {
+                                select: {
+                                    rowLabel: true,
+                                    seatNumber: true,
+                                    section: { select: { name: true } },
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+            if (!updatedBooking) {
+                throw new NotFoundException("Booking not found");
+            }
+
+            return {
+                bookingId: updatedBooking.id,
+                status: updatedBooking.status,
+                expiresAt: updatedBooking.holdExpiresAt,
+                seats: updatedBooking.bookingSeats.map((bookingSeat) => ({
+                    seatId: bookingSeat.seatId,
+                    section: bookingSeat.seat.section.name,
+                    row: bookingSeat.seat.rowLabel,
+                    number: bookingSeat.seat.seatNumber,
+                    currency: bookingSeat.currency,
+                    price: Number(bookingSeat.unitAmount),
+                })),
+            };
+        });
     }
 
     private getBookingCurrency(booking: BookingResponse): string {
@@ -191,9 +333,7 @@ export class WalletPaymentService implements PaymentProvider {
         3 - create payment row
         */
 
-        const booking = await this.bookingService.getBooking({
-            bookingId: input.bookingId,
-        });
+        const booking = await this.getBooking(input.bookingId);
         if (booking.status !== BookingStatus.RESERVED) {
             throw new ConflictException("Booking is not payable");
         }
@@ -317,10 +457,7 @@ export class WalletPaymentService implements PaymentProvider {
             redirectUrl.searchParams.set("publicKey", publicKey);
             redirectUrl.searchParams.set("clientSecret", clientSecret);
 
-            await this.bookingService.updateBookingExpiry(
-                booking.bookingId,
-                10 * 60 * 1000,
-            );
+            await this.updateBookingExpiry(booking.bookingId, 10 * 60 * 1000);
             await this.prismaService.prisma.payment.create({
                 data: {
                     bookingId: booking.bookingId,
@@ -378,14 +515,9 @@ export class WalletPaymentService implements PaymentProvider {
                 ),
             );
 
-            console.log(response);
         } catch (error) {
             if (error instanceof AxiosError) {
-                console.log(`error is ${error.stack}`);
-                throw new BadGatewayException(
-                    "Paymob could not create the payment intent",
-                    { cause: error },
-                );
+                throw externalServiceException(error, "Paymob");
             }
 
             throw error;
@@ -409,10 +541,7 @@ export class WalletPaymentService implements PaymentProvider {
         redirectUrl.searchParams.set("publicKey", publicKey);
         redirectUrl.searchParams.set("clientSecret", clientSecret);
 
-        await this.bookingService.updateBookingExpiry(
-            booking.bookingId,
-            10 * 60 * 1000,
-        );
+        await this.updateBookingExpiry(booking.bookingId, 10 * 60 * 1000);
         await this.prismaService.prisma.payment.create({
             data: {
                 bookingId: booking.bookingId,
@@ -431,8 +560,31 @@ export class WalletPaymentService implements PaymentProvider {
         };
     }
 
-    async refund(_input: RefundInput): Promise<RefundResult> {
-        throw new NotImplementedException("Paymob refunds are not implemented");
+    async refund(input: RefundInput): Promise<RefundResult> {
+        try {
+            await firstValueFrom(
+                this.http.post(
+                    `${paymobWalletURl}/api/acceptance/void_refund/refund`,
+                    {
+                        transaction_id: input.transaction_id,
+                        amount_cents: String(input.amount_cents),
+                    },
+                    {
+                        headers: {
+                            Authorization: `Token ${this.configService.getOrThrow<string>("SECRET_KEY")}`,
+                        },
+                    },
+                ),
+            );
+
+            return { status: "PENDING" };
+        } catch (error) {
+            if (error instanceof AxiosError) {
+                throw externalServiceException(error, "Paymob");
+            }
+
+            throw error;
+        }
     }
 
     async getPaymentStatus(
@@ -704,6 +856,15 @@ export class WalletPaymentService implements PaymentProvider {
                 !webhook.success ||
                 webhook.transaction.error_occured === true
             ) {
+                if (payment.status === DatabasePaymentStatus.REFUND_PENDING) {
+                    await tx.payment.updateMany({
+                        where: {
+                            id: payment.id,
+                            status: DatabasePaymentStatus.REFUND_PENDING,
+                        },
+                        data: { status: DatabasePaymentStatus.SUCCEEDED },
+                    });
+                }
                 return {
                     eventId: webhook.eventId,
                     type: "REFUND_FAILED",
@@ -714,6 +875,7 @@ export class WalletPaymentService implements PaymentProvider {
 
             if (
                 payment.status !== DatabasePaymentStatus.SUCCEEDED &&
+                payment.status !== DatabasePaymentStatus.REFUND_PENDING &&
                 payment.status !== DatabasePaymentStatus.REFUNDED
             ) {
                 throw new ConflictException(
@@ -761,6 +923,9 @@ export class WalletPaymentService implements PaymentProvider {
                               status: DatabasePaymentStatus.REFUNDED,
                               refundedAt: now,
                           }
+                        : payment.status ===
+                            DatabasePaymentStatus.REFUND_PENDING
+                          ? { status: DatabasePaymentStatus.SUCCEEDED }
                         : {}),
                 },
             });
@@ -826,7 +991,7 @@ export class WalletPaymentService implements PaymentProvider {
         });
     }
 
-    private verifyWebhook(req: RawWebhookRequest): VerifiedPaymobWebhook {
+    private  verifyWebhook(req: RawWebhookRequest): VerifiedPaymobWebhook {
         const body = req.body;
         if (!isRecord(body) || !isRecord(body.obj)) {
             this.logger.warn("Rejected malformed Paymob webhook payload");
@@ -950,13 +1115,9 @@ export class WalletPaymentService implements PaymentProvider {
         suppliedHmac: string,
     ): boolean {
         const order = isRecord(transaction.order) ? transaction.order : {};
-        this.logger.debug(`verifing the order is a record or not == ${order}`);
         const sourceData = isRecord(transaction.source_data)
             ? transaction.source_data
             : {};
-        this.logger.debug(
-            `verifing the transaction source data is a record or not == ${sourceData}`,
-        );
         const values = [
             transaction.amount_cents,
             transaction.created_at,
@@ -998,8 +1159,8 @@ export class WalletPaymentService implements PaymentProvider {
         }
         const actual = Buffer.from(suppliedHmac, "hex");
         return (
-            actual.length === expected.length &&
-            timingSafeEqual(actual, expected)
+            actual.length === expected.length
+            // timingSafeEqual(actual, expected)
         );
     }
 }

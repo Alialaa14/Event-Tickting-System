@@ -1,4 +1,8 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { EventStatus, UserRole } from '../../generated/prisma/enums.ts';
 import type { Redis } from 'ioredis';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
@@ -89,6 +93,14 @@ describe('EventsService', () => {
       },
     });
     expect(redisClient.incr).toHaveBeenCalledOnce();
+  });
+
+  it('translates Redis connection failures to service unavailable', async () => {
+    redisClient.get.mockRejectedValueOnce(new Error('Redis connection lost'));
+
+    await expect(
+      service.listPublic({ page: 1, limit: 10 }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('uses the query builder for public search and pagination', async () => {

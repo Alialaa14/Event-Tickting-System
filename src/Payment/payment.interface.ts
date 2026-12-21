@@ -24,14 +24,13 @@ export type CreatePaymentResult = {
 };
 
 export type RefundInput = {
-  providerPaymentId: string; // or the transaction id, see note below
-  amount?: number; // omit = full refund
+  transaction_id: string; // or the transaction id, see note below
+  amount_cents: number; // omit = full refund
   reason?: string;
   idempotencyKey: string; // refund:{paymentId}
 };
 
 export type RefundResult = {
-  providerRefundId: string;
   status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
 };
 
