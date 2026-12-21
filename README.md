@@ -325,6 +325,92 @@ npm run loadtest
 Leave `ENABLE_CHECKOUT` unset to test browsing and booking without creating
 payment intents. Never point the load test at production.
 
+### Full capacity ladder
+
+`capacity.js` runs a ramping-user test across public and role-aware read
+endpoints. It is intended for a disposable environment, not for production.
+The ramp starts at 0 VUs, rises to `MAX_VUS`, holds, and ramps down.
+
+```powershell
+$env:BASE_URL = "http://localhost:5000"
+$env:EVENT_ID = "<local event ID>"
+$env:CLIENT_ACCESS_TOKEN = "<local client access token>"
+$env:ORGANIZER_ACCESS_TOKEN = "<local owner access token>"
+$env:ADMIN_ACCESS_TOKEN = "<optional local super-admin access token>"
+$env:CLIENT_EMAIL = "<optional client login email>"
+$env:CLIENT_PASSWORD = "<optional client login password>"
+$env:ORGANIZER_EMAIL = "<optional organizer login email>"
+$env:ORGANIZER_PASSWORD = "<optional organizer login password>"
+$env:ADMIN_EMAIL = "<optional super-admin login email>"
+$env:ADMIN_PASSWORD = "<optional super-admin login password>"
+$env:BOOKING_ID = "<optional booking ID>"
+$env:USER_ID = "<optional user ID>"
+$env:SEAT_ID = "<optional seat ID>"
+$env:SECTION_ID = "<optional seat-section ID>"
+$env:PRICE_TIER_ID = "<optional price-tier ID>"
+$env:MAX_VUS = "100"
+$env:RAMP_DURATION = "1m"
+$env:HOLD_DURATION = "3m"
+npm run loadtest:capacity
+```
+
+The result reports aggregate RPS and p95/p99 latency. Use `--out json=...`
+for repeatable machine-readable evidence:
+
+```powershell
+k6 run --out json=capacity-summary.json loadtest/capacity.js
+```
+
+### Booking creation capacity test
+
+Use `booking-load.js` to measure `POST /events/:eventId/bookings`. It requires
+one available seat per VU, creates at most one booking per VU, and uses a
+unique idempotency key for repeat safety.
+
+```powershell
+$env:BASE_URL = "http://localhost:5000"
+$env:EVENT_ID = "<on-sale local event ID>"
+$env:CLIENT_ACCESS_TOKEN = "<local client access token>"
+$env:MAX_VUS = "25"
+$env:RAMP_DURATION = "30s"
+$env:HOLD_DURATION = "2m"
+npm run loadtest:booking
+```
+
+Make sure `BASE_URL` exactly matches the running API. The host process uses
+port `5000` by default, while Docker Compose API configuration uses port
+`3000`. For example:
+
+```powershell
+$env:BASE_URL = "http://localhost:5000" # host-run API
+# or
+$env:BASE_URL = "http://localhost:3000" # docker compose API
+```
+
+For login instead of an access token:
+
+```powershell
+$env:CLIENT_EMAIL = "<local client email>"
+$env:CLIENT_PASSWORD = "<local client password>"
+```
+
+Optional mock checkout:
+
+```powershell
+$env:ENABLE_CHECKOUT = "true"
+$env:PAYMOB_MODE = "mock"
+```
+
+Run this only against disposable test data. Increase `MAX_VUS` by ladder
+(10, 25, 50, 100) and ensure the event has at least that many available seats.
+
+To find the practical capacity, repeat the run with increasing `MAX_VUS`
+(for example 10, 25, 50, 100, 200). Record the highest load where error rate
+remains below 5%, p95 remains below 1500 ms, CPU and memory stay healthy,
+PostgreSQL connection usage does not saturate, and Redis/PostgreSQL latency
+stays stable. The successful peak is a capacity estimate for that exact
+environment, not a general system limit.
+
 ## Production-readiness notes
 
 - The booking hold-expiry service exists, but it is not currently registered

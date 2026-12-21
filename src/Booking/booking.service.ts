@@ -1,9 +1,12 @@
 import {
   BadGatewayException,
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { PrismaService } from "../utils/prisma/prisma.service.ts";
 import { SeatInventoryService } from "../Seats/seat-inventory.service.ts";
@@ -20,12 +23,12 @@ import {
   WalletTransactionStatus,
   WalletTransactionType,
 } from "../../generated/prisma/enums.ts";
-import { Prisma } from "../../generated/prisma/browser.ts";
 import { QueryBuilder } from "../utils/queryBuilder/queryBuilder.service.ts";
 import type { Booking } from "../../generated/prisma/browser.ts";
 import type { IdempotencyRecord } from "../../generated/prisma/browser.ts";
 import { WalletPaymentService } from "../Payment/walletPayment/walletPayment.service.ts";
 import type { RefundInput, RefundResult } from "../Payment/payment.interface.ts";
+import {Prisma} from "../../generated/prisma/client.ts"
 const SCOPE = "BOOKING"
 const PATH = "/api/v1/events/:eventId/bookings" 
 const METHOD = "POST" 
@@ -103,6 +106,9 @@ type BookingRecord = {
     idempotencyKey:string
 }
 
+const MAX_SEATS_PER_BOOKING = 10; // pick your real business limit
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // outlive the seat hold
+
 const holdExpiryTime = 5*1000*60
 @Injectable()
 export class BookingService {
@@ -113,7 +119,10 @@ export class BookingService {
           private readonly idemPotencyService: IdempotencyService , 
           private readonly UserService : UsersService,
           private readonly walletPaymentService: WalletPaymentService,
-    ){}
+          private readonly logger :Logger 
+    ){
+      this.logger = new Logger(BookingService.name)
+    }
 
 
     // create booking => use Idempotency
@@ -124,101 +133,133 @@ export class BookingService {
      create Booking 
      send Notification 
     */
-    async createBooking(User:UserPrincipal , eventId:string , seats:string[] , idempotency:string){
-            // let existing: IdempotencyRecord | undefined;
-            // try {
-            //   existing = await this.idemPotencyService.findByRequest(
-            //     SCOPE,
-            //     User.sub,
-            //     eventId,
-            //     seats,
-            //   );
-            //   console.log("here")
-            // } catch (error) {
-            //   if (!(error instanceof NotFoundException)) throw error;
-            // }
+   /**
+ * Suggested version of createBooking.
+ *
+ * What changed 
+ *  1. Input validated/deduplicated/sorted BEFORE any DB call.
+ *  2. Idempotent replay enabled (your commented-out block), plus handling of the
+ *     race where two requests with the same key arrive together (P2002).
+ *  3. The three independent reads run in parallel.
+ *  4. Explicit transaction maxWait/timeout (Prisma defaults: 2s to get a
+ *     connection, 5s to finish; a slow booking can hit both under load).
+ *  5. Idempotency record lives longer than the 4-minute seat hold.
+ *  6. Prisma errors mapped to proper HTTP errors instead of leaking as 500s.
+ *
 
-            // if (existing) {
-            //   return this.getBooking({ idempotencyKey: existing.key });
-            // }
+ *   
 
-        try {
-
-          await this.assertUserOrThrow(User.sub , User)
-            await this.seatService.assertEvent(eventId)
-            const heldSeats = await this.seatService.getSeatsByIds(
-                 eventId,
-                 seats,
-               )
-            // in transaction the following procces will go inside it 
-            /**
-             hold the seats and insert active booking Id and update status
-             create Booking row with userId , eventId , status , holdexpiredAt  , idempotency
-             create BookingSeat
-             create idempotency row 
-             */
-            return await this.prismaService.prisma.$transaction(async (tx)=>{
-                const holdExpiresAt = new Date(Date.now()+holdExpiryTime)
-                // Create Booking Record 
-               const booking = await this.createBookingRecord({
-                userId:User.sub , 
-                eventId , 
-                idempotencyKey:idempotency , 
-                holdExpiresAt , 
-                status:BookingStatus.RESERVED
-              }, tx)
+ *  
+ */
 
 
-              
-             
-              
-              // hold seats and insert the active booking Id
-               await this.seatInventory.holdSeats(
-                 booking.id,
-                 seats,
-                 holdExpiresAt,
-                 tx,
-               )
 
-               // Create BookSeats
-             
-               await this.bookingSeatsService.createMany(
-                 heldSeats.map((seat) => ({
-                   bookingId: booking.id,
-                   seatId: seat.id,
-                   unitAmount: seat.priceTier.amount,
-                   currency: seat.priceTier.currency,
-                 })),
-                 tx,
-               )
-               // Create Idem Record
-               await this.idemPotencyService.createRecord({
-                userId:User.sub , 
-                scope:SCOPE , 
-                key:idempotency,  
-                method:METHOD, 
-                path:PATH , 
-                requestHash : this.idemPotencyService.hashRequest(eventId , seats),
-                statusCode:201 , 
-                response: this.toResponse(booking) , 
-                expiresAt:holdExpiresAt
-               }, tx)
-               return {
-                data:this.toResponse(booking) ,
-                totalAmount : heldSeats.reduce((acc , s)=>s.priceTier.amount + acc , 0) , 
-                message: "Seats are reserved for 4 minutes"
-               }
-            }
-        )
+async createBooking(User: UserPrincipal, eventId: string, seats: string[], idempotency: string) {
+  // 1. Validate early. Sorting gives every request the same lock order,
+  //    so two overlapping multi-seat bookings cannot deadlock each other.
+  const seatIds = [...new Set(seats)].sort();
+  if (seatIds.length === 0 || seatIds.length > MAX_SEATS_PER_BOOKING) {
+    throw new BadRequestException(
+      `Select between 1 and ${MAX_SEATS_PER_BOOKING} different seats`,
+    );
+  }
 
+  // 2. Replay: same user + same key => return the original result.
+  //    Best practice: look up by (userId, scope, key) and, if found, compare the
+  //    stored request hash; same key with a different payload should be a 422.
+  let existing: IdempotencyRecord | undefined;
+  try {
+    existing = await this.idemPotencyService.findByRequest(SCOPE, User.sub, eventId, seatIds);
+  } catch (error) {
+    if (!(error instanceof NotFoundException)) throw error;
+  }
+  if (existing) {
+    return this.getBooking({ idempotencyKey: existing.key });
+  }
 
-        }
-        catch(error){
-          console.log(error)
-            throw error
-        }
-        
+  try {
+    // 3. Independent reads in parallel (one wait instead of three).
+    const [, , seatRows] = await Promise.all([
+      this.assertUserOrThrow(User.sub, User),
+      this.seatService.assertEvent(eventId),
+      this.seatService.getSeatsByIds(eventId, seatIds),
+    ]);
+
+    if (seatRows.length !== seatIds.length) {
+      throw new NotFoundException('One or more seats do not exist for this event');
     }
+
+    // 4. Keep the transaction as short as possible and give it explicit limits.
+    return await this.prismaService.prisma.$transaction(
+      async (tx) => {
+        const holdExpiresAt = new Date(Date.now() + holdExpiryTime);
+
+        const booking = await this.createBookingRecord(
+          {
+            userId: User.sub,
+            eventId,
+            idempotencyKey: idempotency,
+            holdExpiresAt,
+            status: BookingStatus.RESERVED,
+          },
+          tx,
+        );
+
+        // holdSeats must be ONE conditional update (WHERE status = 'AVAILABLE'
+        // or hold expired) and must throw a 409 when updatedCount !== seatIds.length.
+        await this.seatInventory.holdSeats(booking.id, seatIds, holdExpiresAt, tx);
+
+        await this.bookingSeatsService.createMany(
+          seatRows.map((seat) => ({
+            bookingId: booking.id,
+            seatId: seat.id,
+            unitAmount: seat.priceTier.amount,
+            currency: seat.priceTier.currency,
+          })),
+          tx,
+        );
+
+        await this.idemPotencyService.createRecord(
+          {
+            userId: User.sub,
+            scope: SCOPE,
+            key: idempotency,
+            method: METHOD,
+            path: PATH,
+            requestHash: this.idemPotencyService.hashRequest(eventId, seatIds),
+            statusCode: 201,
+            response: this.toResponse(booking),
+            expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS), // 5. not the hold expiry
+          },
+          tx,
+        );
+
+        return {
+          data: this.toResponse(booking),
+          totalAmount: seatRows.reduce((acc, s) => s.priceTier.amount + acc, 0),
+          message: 'Seats are reserved for 4 minutes',
+        };
+      },
+      { maxWait: 5000, timeout: 15000 },
+    );
+  } catch (error) {
+    // 6. Map known database errors to meaningful responses.
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      // Unique violation. If it is the idempotency key, a twin request won the race:
+      // return its stored result. Check error.meta?.target to be sure which constraint.
+      if (error.code === 'P2002') {
+        return this.getBooking({ idempotencyKey: idempotency });
+      }
+      // P2034 = write conflict/deadlock, P2028 = transaction timeout / could not start
+      if (error.code === 'P2034' || error.code === 'P2028') {
+        this.logger.warn(`createBooking transient DB error ${error.code}`);
+        throw new ServiceUnavailableException('Booking is busy, please retry');
+      }
+    }
+    this.logger.error(`createBooking failed: ${(error as Error).message}`, (error as Error).stack);
+    throw error;
+  }
+}
     // getBooking
     async getBooking(
       bookingFilter: BookingFilter,
