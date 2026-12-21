@@ -9,7 +9,7 @@ import {
     NotImplementedException,
     UnauthorizedException,
 } from "@nestjs/common";
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import {
     BookingStatus,
@@ -1159,8 +1159,8 @@ export class WalletPaymentService implements PaymentProvider {
         }
         const actual = Buffer.from(suppliedHmac, "hex");
         return (
-            actual.length === expected.length
-            // timingSafeEqual(actual, expected)
+            actual.length === expected.length &&
+            timingSafeEqual(actual, expected)
         );
     }
 }
