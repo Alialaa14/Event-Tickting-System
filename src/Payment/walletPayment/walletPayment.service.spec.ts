@@ -37,6 +37,10 @@ const webhookTransaction = {
   bookingSeat: {
     count: vi.fn(),
   },
+  walletTransaction: {
+    findFirst: vi.fn(),
+    update: vi.fn(),
+  },
 };
 
 const webhook = {
@@ -224,6 +228,8 @@ describe('WalletPaymentService load-test mock mode', () => {
     );
     webhookTransaction.seat.updateMany.mockResolvedValue({ count: 1 });
     webhookTransaction.bookingSeat.count.mockResolvedValue(2);
+    webhookTransaction.walletTransaction.findFirst.mockResolvedValue(null);
+    webhookTransaction.walletTransaction.update.mockResolvedValue({});
     seatInventory.confirmSeats.mockResolvedValue(2);
     seatInventory.releaseSoldSeats.mockResolvedValue({ count: 2 });
     seatInventory.updateHeldSeatsExpiry.mockResolvedValue(1);
@@ -468,7 +474,7 @@ describe('WalletPaymentService load-test mock mode', () => {
     );
     expect(walletService.updateBalance).toHaveBeenCalledWith(
       'wallet-1',
-      { availableBalanceDelta: 1300, pendingBalanceDelta: 0 },
+      { availableBalanceDelta: 0, pendingBalanceDelta: 1300 },
       webhookTransaction,
     );
     expect(walletTransactionsService.createTransaction).toHaveBeenCalledWith(
@@ -550,8 +556,8 @@ describe('WalletPaymentService load-test mock mode', () => {
     expect(walletService.updateBalance).toHaveBeenCalledWith(
       'wallet-1',
       {
-        availableBalanceDelta: -1300,
-        pendingBalanceDelta: 0,
+        availableBalanceDelta: 0,
+        pendingBalanceDelta: -1300,
         allowNegativeAvailableBalance: true,
       },
       webhookTransaction,
@@ -625,8 +631,8 @@ describe('WalletPaymentService load-test mock mode', () => {
     expect(walletService.updateBalance).toHaveBeenCalledWith(
       'wallet-1',
       {
-        availableBalanceDelta: -400,
-        pendingBalanceDelta: 0,
+        availableBalanceDelta: 0,
+        pendingBalanceDelta: -400,
         allowNegativeAvailableBalance: true,
       },
       webhookTransaction,

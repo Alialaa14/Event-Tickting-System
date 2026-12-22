@@ -66,7 +66,7 @@ export class SeatService {
      // i will make the limit hardcode for now 
      // get section name for the message 
     
-     if (seatsCount <=500){
+  
         let rowResults = []
         // now i will create seats with async call and i will split them into batches 
         // each batch for each row label 
@@ -81,11 +81,8 @@ export class SeatService {
                 requested:seatsCount , 
                 created:rowResults.reduce((s , r)=> s+r.created , 0)
             }
-        }}
-        else {
-            // i will do it in a bg proccess
-            //todo
         }
+        
     }
         
         async listSeats(

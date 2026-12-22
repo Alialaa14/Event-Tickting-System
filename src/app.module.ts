@@ -16,12 +16,14 @@ import { WalletModule } from './Wallet/wallet.module.ts';
 import { WalletTransactionsModule } from './WalletTransactions/wallet-transactions.module.ts';
 import { HttpExceptionFilter } from './common/exceptions/http-exception.filter.ts';
 import { TicketModule } from './Ticket/ticket.module.ts';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    ScheduleModule.forRoot(),
     TokenModule,
     AuthModule,
     EventsModule,
