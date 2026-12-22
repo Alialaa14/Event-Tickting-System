@@ -99,6 +99,7 @@ const walletPaymentService = {
   refund: vi.fn(),
   updateBookingExpiry: vi.fn(),
 };
+const notification = { notify: vi.fn() };
 const service = new BookingService(
   prismaService as unknown as PrismaService,
   seatInventoryService as unknown as SeatInventoryService,
@@ -108,6 +109,7 @@ const service = new BookingService(
   {} as IdempotencyService,
   usersService as unknown as UsersService,
   walletPaymentService as unknown as WalletPaymentService,
+  notification,
 );
 
 describe('BookingService', () => {
@@ -588,6 +590,11 @@ describe('BookingService', () => {
     expect(seatInventoryService.releaseSeats).toHaveBeenCalledWith(
       'booking-1',
       transaction,
+    );
+    expect(notification.notify).toHaveBeenCalledWith(
+      'event-1',
+      'expiration',
+      'booking-1',
     );
     expect(prismaService.prisma.$transaction).toHaveBeenCalledTimes(1);
   });

@@ -14,6 +14,8 @@ import type { Event } from '../../generated/prisma/browser.ts';
 import { PrismaService } from '../utils/prisma/prisma.service.ts';
 import { QueryBuilder } from '../utils/queryBuilder/queryBuilder.service.ts';
 import { REDIS_CLIENT } from '../utils/redis/redis.module.ts';
+import { NOTIFICATION } from '../Notifications/notification.interface.ts';
+import type { Notification } from '../Notifications/notification.interface.ts';
 import type { CreateEventDto } from './dto/create-event.dto.ts';
 import type { EventListQueryDto } from './dto/event-list-query.dto.ts';
 import type { UpdateEventInput } from './dto/update-event.dto.ts';
@@ -48,6 +50,7 @@ export class EventsService {
   constructor(
     private readonly prismaService: PrismaService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @Inject(NOTIFICATION) private readonly notification: Notification,
   ) {}
 
   async create(
@@ -78,7 +81,8 @@ export class EventsService {
           : {}),
       },
     });
-     await this.invalidatePublicCache();
+    await this.invalidatePublicCache();
+    await this.notification.notify(event.id, 'creation');
     return event;
   }
 
@@ -212,8 +216,18 @@ export class EventsService {
     return updatedEvent;
   }
 
-  cancel(id: string, principal: EventPrincipal): Promise<Event> {
-    return this.update(id, { status: EventStatus.CANCELLED }, principal);
+  async cancel(id: string, principal: EventPrincipal): Promise<Event> {
+    const existingEvent = await this.findManageableById(id, principal);
+    const cancelledEvent = await this.update(
+      id,
+      { status: EventStatus.CANCELLED },
+      principal,
+    );
+    if (existingEvent.status !== EventStatus.CANCELLED) {
+      await this.notification.notify(cancelledEvent.id, 'cancellation');
+    }
+
+    return cancelledEvent;
   }
 
   async delete(id: string, principal: EventPrincipal): Promise<void> {

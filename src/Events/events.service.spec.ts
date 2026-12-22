@@ -55,10 +55,12 @@ const redisClient = {
     return version;
   }),
 };
+const notification = { notify: vi.fn() };
 
 const service = new EventsService(
   prismaService as unknown as PrismaService,
   redisClient as unknown as Redis,
+  notification,
 );
 
 const owner = {
@@ -93,6 +95,7 @@ describe('EventsService', () => {
       },
     });
     expect(redisClient.incr).toHaveBeenCalledOnce();
+    expect(notification.notify).toHaveBeenCalledWith(event.id, 'creation');
   });
 
   it('translates Redis connection failures to service unavailable', async () => {
@@ -202,6 +205,10 @@ describe('EventsService', () => {
       data: { status: EventStatus.CANCELLED },
     });
     expect(redisClient.incr).toHaveBeenCalledOnce();
+    expect(notification.notify).toHaveBeenCalledWith(
+      event.id,
+      'cancellation',
+    );
   });
 
   it('prevents deleting an event that has bookings', async () => {
