@@ -8,6 +8,8 @@ import { EventsModule } from '../Events/events.module.ts';
 import { IdempotencyModule } from '../Idempotency/idempotency.module.ts';
 import { UsersModule } from '../Users/users.module.ts';
 import { WalletPaymentModule } from '../Payment/walletPayment/walletPayment.module.ts';
+import { NotificationsModule } from '../Notifications/notifications.module.ts';
+import { BookingExpiryService } from './booking-expiry-cron.ts';
 
 @Module({
   exports: [BookingService, BookingSeatsModule],
@@ -19,8 +21,9 @@ import { WalletPaymentModule } from '../Payment/walletPayment/walletPayment.modu
     IdempotencyModule,
     UsersModule,
     WalletPaymentModule,
+    NotificationsModule,
   ],
-  providers: [BookingService , Logger],
+  providers: [BookingService, BookingExpiryService, Logger],
   controllers: [BookingController],
 })
 export class BookingModule {}

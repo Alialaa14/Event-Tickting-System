@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AuthModule } from './Auth/Auth.module.ts';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './common/guards/auth.guard.ts';
@@ -22,6 +23,7 @@ import { TicketModule } from './Ticket/ticket.module.ts';
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    ScheduleModule.forRoot(),
     TokenModule,
     AuthModule,
     EventsModule,
@@ -33,7 +35,7 @@ import { TicketModule } from './Ticket/ticket.module.ts';
     WalletPaymentModule,
     WalletModule,
     WalletTransactionsModule,
-    TicketModule
+    TicketModule,
   ],
   controllers: [],
   providers: [

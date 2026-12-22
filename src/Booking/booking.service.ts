@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -29,6 +30,8 @@ import type { IdempotencyRecord } from "../../generated/prisma/browser.ts";
 import { WalletPaymentService } from "../Payment/walletPayment/walletPayment.service.ts";
 import type { RefundInput, RefundResult } from "../Payment/payment.interface.ts";
 import {Prisma} from "../../generated/prisma/client.ts"
+import { NOTIFICATION } from "../Notifications/notification.interface.ts";
+import type { Notification } from "../Notifications/notification.interface.ts";
 const SCOPE = "BOOKING"
 const PATH = "/api/v1/events/:eventId/bookings" 
 const METHOD = "POST" 
@@ -119,6 +122,7 @@ export class BookingService {
           private readonly idemPotencyService: IdempotencyService , 
           private readonly UserService : UsersService,
           private readonly walletPaymentService: WalletPaymentService,
+          @Inject(NOTIFICATION) private readonly notification: Notification,
           private readonly logger :Logger 
     ){
       this.logger = new Logger(BookingService.name)
@@ -568,7 +572,7 @@ async createBooking(User: UserPrincipal, eventId: string, seats: string[], idemp
     }
 
     async expireBooking(bookingId: string): Promise<BookingResponse> {
-      return this.prismaService.prisma.$transaction(async (tx) => {
+      const result = await this.prismaService.prisma.$transaction(async (tx) => {
         const now = new Date();
         const booking = await tx.booking.findUnique({
           where: { id: bookingId },
@@ -592,7 +596,11 @@ async createBooking(User: UserPrincipal, eventId: string, seats: string[], idemp
           if (!expiredBooking) {
             throw new NotFoundException("Booking not found");
           }
-          return this.toResponseWithSeats(expiredBooking);
+          return {
+            response: this.toResponseWithSeats(expiredBooking),
+            eventId: booking.eventId,
+            newlyExpired: false,
+          };
         }
         if (
           booking.status !== BookingStatus.RESERVED ||
@@ -638,8 +646,18 @@ async createBooking(User: UserPrincipal, eventId: string, seats: string[], idemp
           throw new NotFoundException("Booking not found");
         }
 
-        return this.toResponseWithSeats(expiredBooking);
+        return {
+          response: this.toResponseWithSeats(expiredBooking),
+          eventId: booking.eventId,
+          newlyExpired: true,
+        };
       });
+
+      if (result.newlyExpired) {
+        await this.notification.notify(result.eventId, 'expiration', bookingId);
+      }
+
+      return result.response;
     }
 
     async assertUserOrThrow(userId:string , User:UserPrincipal){

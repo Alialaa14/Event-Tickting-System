@@ -34,6 +34,10 @@ Redis for public event caching.
 - **Validation and persistence:** request DTOs are transformed and validated
   globally; database operations use Prisma and transactions where related
   records must change together.
+- **Email notifications:** event creation, cancellation, and expired booking
+  notices are queued with BullMQ and delivered through SMTP. Configure
+  `REDIS_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and
+  `SMTP_FROM`; the worker retries failed email jobs with exponential backoff.
 
 Amounts are stored as integer minor units, not floating-point values. The
 organizer wallet currently supports EGP only.
