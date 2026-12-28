@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/browser.ts';
@@ -10,6 +11,8 @@ import { PrismaService } from '../utils/prisma/prisma.service.ts';
 
 @Injectable()
 export class SeatInventoryService {
+  private readonly logger = new Logger(SeatInventoryService.name);
+
   constructor(private readonly prismaService: PrismaService) {}
 
   async holdSeats(
@@ -17,6 +20,7 @@ export class SeatInventoryService {
     seatIds: string[],
     heldUntil: Date,
     transaction?: Prisma.TransactionClient,
+    eventId?: string,
   ): Promise<number> {
     if (seatIds.length === 0 || new Set(seatIds).size !== seatIds.length) {
       throw new BadRequestException(
@@ -30,18 +34,22 @@ export class SeatInventoryService {
     }
 
     return this.withTransaction(transaction, async (tx) => {
-      const booking = await tx.booking.findFirst({
-        where: { id: bookingId, status: BookingStatus.RESERVED },
-        select: { id: true, eventId: true },
-      });
-      if (!booking) {
-        throw new NotFoundException('Reserved booking not found');
+      let resolvedEventId = eventId;
+      if (!resolvedEventId) {
+        const booking = await tx.booking.findFirst({
+          where: { id: bookingId, status: BookingStatus.RESERVED },
+          select: { id: true, eventId: true },
+        });
+        if (!booking) {
+          throw new NotFoundException('Reserved booking not found');
+        }
+        resolvedEventId = booking.eventId;
       }
 
       const result = await tx.seat.updateMany({
         where: {
           id: { in: seatIds },
-          eventId: booking.eventId,
+          eventId: resolvedEventId,
           status: SeatStatus.AVAILABLE,
           activeBookingId: null,
         },
@@ -53,6 +61,9 @@ export class SeatInventoryService {
       });
 
       if (result.count !== seatIds.length) {
+        this.logger.warn(
+          `Seat hold conflict bookingId=${bookingId} eventId=${resolvedEventId} requestedSeats=${seatIds.length} heldSeats=${result.count} seatIds=${seatIds.join(',')}`,
+        );
         throw new ConflictException(
           'One or more seats are unavailable for this booking',
         );

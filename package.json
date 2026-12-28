@@ -24,7 +24,9 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "loadtest": "k6 run loadtest/user-flows.js",
     "loadtest:capacity": "k6 run loadtest/capacity.js",
-    "loadtest:booking": "k6 run loadtest/booking-load.js"
+    "loadtest:booking": "k6 run loadtest/booking-load.js",
+    "load:test:events": "k6 run loadtest/events.js",
+    "load:test:booking": "k6 run loadtest/booking-create.js"
   },
   "dependencies": {
     "@nestjs/axios": "^12.0.2",

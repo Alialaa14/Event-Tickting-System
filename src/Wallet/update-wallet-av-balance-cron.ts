@@ -39,7 +39,7 @@ export class UpdateWalletAvailableBalanceCron {
     private readonly walletService: WalletService,
   ) {}
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @Cron(CronExpression.EVERY_DAY_AT_1AM)
   async releaseStartedEventBalances(): Promise<void> {
     const now = new Date();
 
