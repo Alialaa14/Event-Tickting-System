@@ -78,6 +78,28 @@ describe('SeatInventoryService', () => {
     expect(transaction.seat.updateMany).toHaveBeenCalled();
   });
 
+  it('skips the booking read when eventId is already known', async () => {
+    transaction.seat.updateMany.mockResolvedValue({ count: 1 });
+    const tx = transaction as unknown as Prisma.TransactionClient;
+
+    await expect(
+      service.holdSeats(
+        'booking-1',
+        ['seat-1'],
+        new Date(Date.now() + 60_000),
+        tx,
+        'event-1',
+      ),
+    ).resolves.toBe(1);
+
+    expect(transaction.booking.findFirst).not.toHaveBeenCalled();
+    expect(transaction.seat.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ eventId: 'event-1' }),
+      }),
+    );
+  });
+
   it('rejects a partial hold so the transaction rolls back', async () => {
     transaction.seat.updateMany.mockResolvedValue({ count: 1 });
 

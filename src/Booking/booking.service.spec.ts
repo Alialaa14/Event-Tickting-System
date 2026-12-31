@@ -78,6 +78,7 @@ const transaction = {
     findFirst: vi.fn(),
     findUnique: vi.fn(),
     updateMany: vi.fn(),
+    create: vi.fn(),
   },
   payment: {
     findFirst: vi.fn(),
@@ -91,10 +92,17 @@ const seatInventoryService = {
   releaseSeats: vi.fn(),
   confirmSeats: vi.fn(),
   updateHeldSeatsExpiry: vi.fn(),
+  holdSeats: vi.fn(),
 };
-const seatService = { getSeatsByIds: vi.fn() };
+const seatService = { getSeatsByIds: vi.fn(), assertEvent: vi.fn() };
 const usersService = { getUserById: vi.fn() };
 const eventsService = { findManageableById: vi.fn() };
+const idempotencyService = {
+  findByKey: vi.fn(),
+  findByRequest: vi.fn(),
+  hashRequest: vi.fn(),
+  createRecord: vi.fn(),
+};
 const walletPaymentService = {
   refund: vi.fn(),
   updateBookingExpiry: vi.fn(),
@@ -106,7 +114,7 @@ const service = new BookingService(
   seatService as unknown as SeatService,
   {} as BookingSeatsService,
   eventsService as unknown as EventsService,
-  {} as IdempotencyService,
+  idempotencyService as unknown as IdempotencyService,
   usersService as unknown as UsersService,
   walletPaymentService as unknown as WalletPaymentService,
   notification,
@@ -118,6 +126,90 @@ describe('BookingService', () => {
     prismaService.prisma.$transaction.mockImplementation(
       async (callback: (tx: typeof transaction) => unknown) =>
         callback(transaction),
+    );
+  });
+
+  it('creates a booking with nested booking seats in a short transaction', async () => {
+    idempotencyService.findByKey.mockRejectedValue(
+      new NotFoundException('Idempotency record not found'),
+    );
+    idempotencyService.hashRequest.mockReturnValue('request-hash');
+    idempotencyService.createRecord.mockResolvedValue({
+      id: 'idem-1',
+      key: 'key-1',
+    });
+    usersService.getUserById.mockResolvedValue({ id: 'user-1' });
+    seatService.assertEvent.mockResolvedValue({ id: 'event-1' });
+    seatService.getSeatsByIds.mockResolvedValue([
+      {
+        id: 'seat-1',
+        priceTier: { amount: 5000, currency: 'Egp' },
+      },
+    ]);
+    seatInventoryService.holdSeats.mockResolvedValue(1);
+    transaction.booking.create.mockResolvedValue({
+      id: 'booking-1',
+      userId: 'user-1',
+      eventId: 'event-1',
+      status: BookingStatus.RESERVED,
+      holdExpiresAt: holdExpiresAt,
+      idempotencyKey: 'key-1',
+      bookingSeats: [
+        {
+          seatId: 'seat-1',
+          unitAmount: 5000,
+          currency: 'Egp',
+          seat: {
+            id: 'seat-1',
+            rowLabel: 'A',
+            seatNumber: '1',
+            section: { name: 'Balcony' },
+          },
+        },
+      ],
+    });
+
+    await expect(
+      service.createBooking(
+        { sub: 'user-1', role: UserRole.CLIENT },
+        'event-1',
+        ['seat-1'],
+        'key-1',
+      ),
+    ).resolves.toMatchObject({
+      data: { bookingId: 'booking-1', status: BookingStatus.RESERVED },
+      totalAmount: 5000,
+    });
+
+    expect(transaction.booking.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          bookingSeats: {
+            create: [
+              {
+                seatId: 'seat-1',
+                unitAmount: 5000,
+                currency: 'Egp',
+              },
+            ],
+          },
+        }),
+      }),
+    );
+    expect(seatInventoryService.holdSeats).toHaveBeenCalledWith(
+      'booking-1',
+      ['seat-1'],
+      expect.any(Date),
+      transaction,
+      'event-1',
+    );
+    expect(idempotencyService.createRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'key-1', requestHash: 'request-hash' }),
+      transaction,
+    );
+    expect(prismaService.prisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      { maxWait: 2000, timeout: 5000 },
     );
   });
 

@@ -26,13 +26,21 @@ export class HttpExceptionFilter {
     const response = http.getResponse<Response>();
     const mapped = this.mapException(exception);
 
-    if (mapped.statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
+    if (
+      mapped.statusCode >= HttpStatus.BAD_REQUEST &&
+      mapped.statusCode < HttpStatus.INTERNAL_SERVER_ERROR
+    ) {
+      this.logger.warn(
+        `HTTP ${mapped.statusCode} ${request.method} ${request.path} error=${typeof mapped.message === 'string' ? mapped.message : mapped.message.join('; ')}`,
+      );
+    } else if (mapped.statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
       const cause =
         exception instanceof Error && exception.cause instanceof Error
           ? exception.cause
           : exception;
       this.logger.error(
-        cause instanceof Error ? cause.stack ?? cause.message : String(cause),
+        `HTTP ${mapped.statusCode} ${request.method} ${request.path} error=${cause instanceof Error ? cause.message : String(cause)}`,
+        cause instanceof Error ? cause.stack : undefined,
       );
     }
 

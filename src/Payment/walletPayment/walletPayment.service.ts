@@ -767,8 +767,8 @@ export class WalletPaymentService implements PaymentProvider {
             await this.wallet.updateBalance(
                 wallet.id,
                 {
-                    availableBalanceDelta: amount,
-                    pendingBalanceDelta: 0,
+                    availableBalanceDelta: 0,
+                    pendingBalanceDelta: amount,
                 },
                 tx,
             );
@@ -945,11 +945,22 @@ export class WalletPaymentService implements PaymentProvider {
                 eventOwner.event.ownerId,
                 tx,
             );
+            const settledSale = await tx.walletTransaction.findFirst({
+                where: {
+                    walletId: wallet.id,
+                    bookingId: payment.bookingId,
+                    type: "SALE",
+                    status: WalletTransactionStatus.SUCCEEDED,
+                    settledAt: { not: null },
+                    cancelledAt: null,
+                },
+                select: { id: true },
+            });
             await this.wallet.updateBalance(
                 wallet.id,
                 {
-                    availableBalanceDelta: -webhook.amount,
-                    pendingBalanceDelta: 0,
+                    availableBalanceDelta: settledSale ? -webhook.amount : 0,
+                    pendingBalanceDelta: settledSale ? 0 : -webhook.amount,
                     allowNegativeAvailableBalance: true,
                 },
                 tx,
@@ -976,6 +987,12 @@ export class WalletPaymentService implements PaymentProvider {
                 WalletTransactionStatus.SUCCEEDED,
                 tx,
             );
+            if (settledSale) {
+                await tx.walletTransaction.update({
+                    where: { id: walletTransaction.id },
+                    data: { settledAt: new Date() },
+                });
+            }
 
             if (isFullyRefunded) {
                 await this.cancelRefundedBooking(
