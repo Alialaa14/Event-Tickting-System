@@ -7,6 +7,7 @@ FROM base As development
 ENV NODE_ENV=development
 COPY package*.json ./
 RUN npm install
+RUN npm run prisma:generate
 COPY . .
 EXPOSE 3000
 CMD ["npm" , "run", "start:dev"]
@@ -16,6 +17,7 @@ FROM base as build
 COPY package*.json ./
 RUN npm install --only=production
 COPY . .
+RUN npm run prisma:generate
 RUN npm run build
 
 # Production
