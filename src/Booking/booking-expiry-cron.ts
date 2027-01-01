@@ -1,7 +1,8 @@
-import { Logger } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { BookingService } from "./booking.service.ts";
 
+@Injectable()
 export class BookingExpiryService {
   private readonly logger = new Logger(BookingExpiryService.name);
 

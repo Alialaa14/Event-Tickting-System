@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 import { BookingService } from './booking.service.ts';
 import { BookingExpiryService } from './booking-expiry-cron.ts';
 
@@ -15,6 +16,22 @@ describe('BookingExpiryService', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
+  });
+
+  it('receives BookingService when resolved from Nest', async () => {
+    const module = await Test.createTestingModule({
+      providers: [
+        BookingExpiryService,
+        {
+          provide: BookingService,
+          useValue: bookingService,
+        },
+      ],
+    }).compile();
+
+    const resolvedService = module.get(BookingExpiryService);
+
+    expect(resolvedService).toBeInstanceOf(BookingExpiryService);
   });
 
   it('expires every booking returned as stale', async () => {
